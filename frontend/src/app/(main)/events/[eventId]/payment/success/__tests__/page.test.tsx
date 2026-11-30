@@ -62,3 +62,20 @@ test("확정에 실패하면 사유와 좌석 다시 선택 링크를 보여준�
   expect(screen.getByRole("link", { name: "좌석 다시 선택" })).toHaveAttribute("href", "/events/E1/seats");
   expect(mockRouter.replace).not.toHaveBeenCalled();
 });
+
+test("amount 가 없으면 확정을 요청하지 않고 오류를 보여준다", async () => {
+  const bodies: unknown[] = [];
+  server.use(
+    http.post(`${BASE_URL}/events/E1/order/N1/confirm`, async ({ request }) => {
+      bodies.push(await request.json());
+      return HttpResponse.json({ orderNumber: "N1" });
+    }),
+  );
+  mockSearch = new URLSearchParams("paymentType=NORMAL&paymentKey=PK1&orderId=N1");
+
+  await renderPage();
+
+  expect(await screen.findByText("결제 정보가 올바르지 않습니다.")).toBeInTheDocument();
+  expect(bodies).toEqual([]);
+  expect(mockRouter.replace).not.toHaveBeenCalled();
+});

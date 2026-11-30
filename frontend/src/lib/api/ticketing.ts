@@ -76,10 +76,10 @@ export async function failPayment(
 
 // 남은 좌석 전부 취소
 export async function cancelOrder(eventId: string, orderNumber: string): Promise<void> {
-  await apiClient.delete(`/events/${eventId}/order/${orderNumber}`);
+  await apiClient.delete(`/events/${encodeURIComponent(eventId)}/order/${encodeURIComponent(orderNumber)}`);
 }
 
 // 부분 취소: 고른 좌석(주문 항목)만 취소
 export async function cancelOrderItems(eventId: string, orderNumber: string, ticketingItemSeqs: number[]): Promise<void> {
-  await apiClient.post(`/events/${eventId}/order/${orderNumber}/cancel`, { ticketingItemSeqs });
+  await apiClient.post(`/events/${encodeURIComponent(eventId)}/order/${encodeURIComponent(orderNumber)}/cancel`, { ticketingItemSeqs });
 }

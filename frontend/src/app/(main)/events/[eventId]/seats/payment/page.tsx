@@ -119,8 +119,8 @@ export default function PaymentPage({
       await widgets.requestPayment({
         orderId: order.orderNumber,
         orderName: order.orderName,
-        successUrl: `${origin}/events/${eventId}/payment/success`,
-        failUrl: `${origin}/events/${eventId}/payment/fail?${new URLSearchParams({
+        successUrl: `${origin}/events/${encodeURIComponent(eventId)}/payment/success`,
+        failUrl: `${origin}/events/${encodeURIComponent(eventId)}/payment/fail?${new URLSearchParams({
           orderNumber: order.orderNumber,
           seats: seatSeqs.join(","),
         })}`,

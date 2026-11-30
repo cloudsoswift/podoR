@@ -20,7 +20,9 @@ export default function PaymentSuccessPage({
   const search = useSearchParams();
   const paymentKey = search.get("paymentKey") ?? "";
   const orderId = search.get("orderId") ?? "";
-  const amount = Number(search.get("amount"));
+  const rawAmount = search.get("amount");
+  // Number("") 와 Number(null) 은 0 이라 빈 값이 0원으로 통과한다 — 값이 있을 때만 숫자로 본다.
+  const amount = rawAmount ? Number(rawAmount) : NaN;
   const invalid = !paymentKey || !orderId || !Number.isFinite(amount);
   const [confirmError, setConfirmError] = useState<string | null>(null);
   const error = invalid ? "결제 정보가 올바르지 않습니다." : confirmError;
