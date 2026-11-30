@@ -1,5 +1,7 @@
 package cloudsoswift.podoR.domain.ticketing.payment;
 
+import cloudsoswift.podoR.domain.ticketing.entity.Payment;
+
 import org.springframework.boot.autoconfigure.condition.ConditionalOnProperty;
 import org.springframework.stereotype.Component;
 
@@ -8,7 +10,7 @@ import java.util.HashMap;
 import java.util.List;
 import java.util.Map;
 
-/** 항상 승인/취소에 성공하는 가짜 PG. 테스트 훅(failNext, failCancelFor, onNextConfirm)과 호출 기록을 제공한다. */
+/** 항상 승인/취소에 성공하는 가짜 PG. 테스트 훅(failNext, failCancelFor, onNextConfirm, onNextCancel)과 호출 기록을 제공한다. */
 @Component
 @ConditionalOnProperty(name = "payment.gateway", havingValue = "mock", matchIfMissing = true)
 public class MockPaymentGateway implements PaymentGateway {
@@ -25,6 +27,7 @@ public class MockPaymentGateway implements PaymentGateway {
     private String failCode;
     private String failMessage;
     private Runnable afterConfirm;
+    private Runnable beforeCancel;
     private final Map<String, PaymentGatewayException> cancelFailures = new HashMap<>();
 
     @Override
@@ -39,11 +42,19 @@ public class MockPaymentGateway implements PaymentGateway {
         if (hook != null) {
             hook.run();
         }
-        return new ConfirmResult("MOCK");
+        return new ConfirmResult(Payment.METHOD_MOCK);
     }
 
     @Override
     public void cancel(String paymentKey, long cancelAmount, String reason, String idempotencyKey) {
+        Runnable hook;
+        synchronized (lock) {
+            hook = beforeCancel;
+            beforeCancel = null;
+        }
+        if (hook != null) {
+            hook.run();
+        }
         synchronized (lock) {
             cancelCalls.add(new CancelCall(paymentKey, cancelAmount, reason, idempotencyKey));
             PaymentGatewayException targeted = cancelFailures.remove(paymentKey);
@@ -76,6 +87,13 @@ public class MockPaymentGateway implements PaymentGateway {
         }
     }
 
+    /** 다음 취소 직전에 1회 실행할 동작을 등록한다(취소가 어느 트랜잭션 안에서 불리는지 확인용). */
+    public void onNextCancel(Runnable action) {
+        synchronized (lock) {
+            beforeCancel = action;
+        }
+    }
+
     public List<ConfirmCall> confirmCalls() {
         synchronized (lock) {
             return List.copyOf(confirmCalls);
@@ -96,6 +114,7 @@ public class MockPaymentGateway implements PaymentGateway {
             failCode = null;
             failMessage = null;
             afterConfirm = null;
+            beforeCancel = null;
             cancelFailures.clear();
         }
     }

@@ -179,4 +179,38 @@ class TicketingOrderTest {
         assertThat(e.getStatus()).isEqualTo("EXPIRED");
         assertThat(e.getItems()).extracting(TicketingItem::getStatus).containsOnly("EXPIRED");
     }
+
+    @Test
+    void 이미_끝난_주문은_markExpired_도_예외() {
+        TicketingOrder paid = pendingOrder();
+        paid.markPaid();
+        assertThatThrownBy(paid::markExpired).isInstanceOf(IllegalStateException.class);
+        assertThat(paid.getStatus()).isEqualTo("PAID");
+        assertThat(paid.getItems()).extracting(TicketingItem::getStatus).containsOnly("PAID");
+    }
+
+    @Test
+    void 좌석_없이_pending_주문을_만들면_예외() {
+        assertThatThrownBy(() -> TicketingOrder.pending(null, null, "P0", List.of()))
+                .isInstanceOf(IllegalArgumentException.class);
+    }
+
+    @Test
+    void 회차_좌석_연결이_끊긴_항목은_eventSeatSeqs_에서_빠진다() {
+        TicketingOrder o = pendingOrder();
+        o.getItems().get(0).detachEventSeat();
+        assertThat(o.eventSeatSeqs()).containsExactly(2L);
+    }
+
+    @Test
+    void renewPending_은_PENDING_에서만_주문시각을_갱신() {
+        TicketingOrder o = pendingOrder();
+        LocalDateTime later = LocalDateTime.now().plusMinutes(14);
+        o.renewPending(later);
+        assertThat(o.getOrderedAt()).isEqualTo(later);
+
+        o.markPaid();
+        assertThatThrownBy(() -> o.renewPending(later.plusMinutes(1))).isInstanceOf(IllegalStateException.class);
+        assertThat(o.getOrderedAt()).isEqualTo(later);
+    }
 }

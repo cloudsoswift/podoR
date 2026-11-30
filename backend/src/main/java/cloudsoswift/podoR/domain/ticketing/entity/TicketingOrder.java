@@ -17,10 +17,12 @@ import java.util.ArrayList;
 import java.util.Collection;
 import java.util.LinkedHashSet;
 import java.util.List;
+import java.util.Objects;
 import java.util.function.ToIntFunction;
 
 @Entity
-@Table(name = "ticketing_order")
+@Table(name = "ticketing_order",
+        indexes = @Index(name = "idx_ticketing_order_status_ordered_at", columnList = "status, ordered_at"))
 @Getter
 @NoArgsConstructor(access = AccessLevel.PROTECTED)
 public class TicketingOrder {
@@ -47,7 +49,8 @@ public class TicketingOrder {
     @Column(nullable = false, length = 20)
     private String status;
 
-    @Column(name = "ordered_at", nullable = false, updatable = false)
+    // PENDING 동안은 "마지막 결제 준비 시각"(방치 만료 기준)이라 준비를 다시 하면 갱신된다. 확정 뒤에는 바뀌지 않는다.
+    @Column(name = "ordered_at", nullable = false)
     private LocalDateTime orderedAt;
 
     @Column(name = "cancelled_at")
@@ -91,6 +94,9 @@ public class TicketingOrder {
 
     /** 결제 승인 전 주문. 항목도 PENDING, 총액은 좌석가 합. */
     public static TicketingOrder pending(Event event, User user, String orderNumber, List<EventSeat> seats) {
+        if (seats == null || seats.isEmpty()) {
+            throw new IllegalArgumentException("좌석 없는 주문은 만들 수 없습니다.");
+        }
         int total = seats.stream().mapToInt(EventSeat::getPrice).sum();
         TicketingOrder order = TicketingOrder.builder()
                 .event(event).user(user).orderNumber(orderNumber)
@@ -108,8 +114,21 @@ public class TicketingOrder {
         return STATUS_PENDING.equals(status);
     }
 
+    /** 회차 좌석 seq. 공연장 배치 변경으로 회차 좌석 연결이 끊긴 항목은 빠진다. */
     public List<Long> eventSeatSeqs() {
-        return items.stream().map(i -> i.getEventSeat().getSeq()).toList();
+        return items.stream()
+                .map(TicketingItem::getEventSeat)
+                .filter(Objects::nonNull)
+                .map(EventSeat::getSeq)
+                .toList();
+    }
+
+    /** 같은 좌석으로 결제를 다시 준비: 방치 만료 시계를 처음부터 다시 센다(선점 연장과 맞춘다). */
+    public void renewPending(LocalDateTime at) {
+        if (!isPending()) {
+            throw new IllegalStateException("PENDING 주문만 갱신할 수 있습니다. 현재: " + status);
+        }
+        this.orderedAt = at;
     }
 
     public void markPaid() {

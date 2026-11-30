@@ -1,9 +1,17 @@
 package cloudsoswift.podoR.domain.ticketing.controller;
 
+import cloudsoswift.podoR.config.QueuePassInterceptor;
 import cloudsoswift.podoR.config.SecurityConfig;
+import cloudsoswift.podoR.config.WebMvcConfig;
+import cloudsoswift.podoR.domain.ticketing.cancel.CancellationNotAllowedException;
 import cloudsoswift.podoR.domain.ticketing.dto.HoldResponse;
+import cloudsoswift.podoR.domain.ticketing.dto.OrderCreatedResponse;
 import cloudsoswift.podoR.domain.ticketing.dto.PreparedOrderResponse;
 import cloudsoswift.podoR.domain.ticketing.dto.SeatQuotaResponse;
+import cloudsoswift.podoR.domain.ticketing.entity.TicketingOrder;
+import cloudsoswift.podoR.domain.ticketing.payment.OrderConfirmFailedException;
+import cloudsoswift.podoR.domain.ticketing.payment.PaymentGatewayException;
+import cloudsoswift.podoR.domain.ticketing.service.PaymentConfirmService;
 import cloudsoswift.podoR.domain.ticketing.service.TicketingOrderService;
 import cloudsoswift.podoR.security.jwt.JwtAuthenticationFilter;
 import org.junit.jupiter.api.Test;
@@ -38,8 +46,8 @@ import static org.springframework.test.web.servlet.result.MockMvcResultMatchers.
         // (게이트 동작 자체는 QueuePassInterceptorTest 소관이다.)
         excludeFilters = @ComponentScan.Filter(type = FilterType.ASSIGNABLE_TYPE,
                 classes = {SecurityConfig.class, JwtAuthenticationFilter.class,
-                        cloudsoswift.podoR.config.WebMvcConfig.class,
-                        cloudsoswift.podoR.config.QueuePassInterceptor.class}),
+                        WebMvcConfig.class,
+                        QueuePassInterceptor.class}),
         excludeAutoConfiguration = {OAuth2ClientAutoConfiguration.class,
                 OAuth2ClientWebSecurityAutoConfiguration.class})
 @AutoConfigureMockMvc(addFilters = false)
@@ -47,7 +55,7 @@ class EventTicketingControllerTest {
 
     @Autowired MockMvc mvc;
     @MockitoBean TicketingOrderService service;
-    @MockitoBean cloudsoswift.podoR.domain.ticketing.service.PaymentConfirmService confirmService;
+    @MockitoBean PaymentConfirmService confirmService;
 
     static final Authentication AUTH = new UsernamePasswordAuthenticationToken(
             100L, "t", List.of(new SimpleGrantedAuthority("ROLE_USER")));
@@ -148,7 +156,7 @@ class EventTicketingControllerTest {
     @Test
     void 같은_주문을_동시에_취소해_낙관적락이_실패하면_409() throws Exception {
         doThrow(new org.springframework.orm.ObjectOptimisticLockingFailureException(
-                cloudsoswift.podoR.domain.ticketing.entity.TicketingOrder.class, 1L))
+                TicketingOrder.class, 1L))
                 .when(service).cancelItems(anyLong(), anyString(), anyList());
 
         mvc.perform(post("/events/EVT1/order/O1/cancel").principal(AUTH)
@@ -159,7 +167,7 @@ class EventTicketingControllerTest {
 
     @Test
     void 취소_마감이면_400과_사유() throws Exception {
-        doThrow(new cloudsoswift.podoR.domain.ticketing.cancel.CancellationNotAllowedException(
+        doThrow(new CancellationNotAllowedException(
                 "공연 시작 30분 전부터는 취소할 수 없습니다."))
                 .when(service).cancelItems(anyLong(), anyString(), anyList());
 
@@ -171,27 +179,9 @@ class EventTicketingControllerTest {
     }
 
     @Test
-    void RefundFailedException_은_502_와_주문번호_목록() throws Exception {
-        doThrow(new cloudsoswift.podoR.domain.ticketing.cancel.RefundFailedException(List.of(
-                new cloudsoswift.podoR.domain.ticketing.cancel.FailedRefund("O1", "EVT1", "PROVIDER_ERROR", "오류"),
-                new cloudsoswift.podoR.domain.ticketing.cancel.FailedRefund("O2", "EVT1", "X", "m"))))
-                .when(service).cancelItems(anyLong(), anyString(), anyList());
-
-        mvc.perform(post("/events/EVT1/order/O1/cancel").principal(AUTH)
-                        .contentType(MediaType.APPLICATION_JSON)
-                        .content("{\"ticketingItemSeqs\":[11]}"))
-                .andExpect(status().isBadGateway())
-                .andExpect(jsonPath("$.detail").value("환불에 실패한 예매가 있습니다: O1, O2"))
-                .andExpect(jsonPath("$.failures[0].orderNumber").value("O1"))
-                .andExpect(jsonPath("$.failures[0].eventId").value("EVT1"))
-                .andExpect(jsonPath("$.failures[0].code").value("PROVIDER_ERROR"))
-                .andExpect(jsonPath("$.failures[1].message").value("m"));
-    }
-
-    @Test
     void confirm_은_200() throws Exception {
         when(confirmService.confirm("EVT1", 100L, "ORD-1", "pk-1", 30000L))
-                .thenReturn(new cloudsoswift.podoR.domain.ticketing.dto.OrderCreatedResponse("ORD-1"));
+                .thenReturn(new OrderCreatedResponse("ORD-1"));
 
         mvc.perform(post("/events/EVT1/order/ORD-1/confirm").principal(AUTH)
                         .contentType(MediaType.APPLICATION_JSON)
@@ -217,7 +207,7 @@ class EventTicketingControllerTest {
     @Test
     void OrderConfirmFailedException_은_ProblemDetail_detail() throws Exception {
         when(confirmService.confirm(anyString(), anyLong(), anyString(), anyString(), anyLong()))
-                .thenThrow(new cloudsoswift.podoR.domain.ticketing.payment.OrderConfirmFailedException(
+                .thenThrow(new OrderConfirmFailedException(
                         HttpStatus.BAD_REQUEST, "AMOUNT_MISMATCH", "결제 금액이 주문 금액과 다릅니다."));
 
         mvc.perform(post("/events/EVT1/order/ORD-1/confirm").principal(AUTH)
@@ -230,7 +220,7 @@ class EventTicketingControllerTest {
     @Test
     void PaymentGatewayException_은_502_와_토스_메시지() throws Exception {
         when(confirmService.confirm(anyString(), anyLong(), anyString(), anyString(), anyLong()))
-                .thenThrow(new cloudsoswift.podoR.domain.ticketing.payment.PaymentGatewayException(
+                .thenThrow(new PaymentGatewayException(
                         "REJECT_CARD_PAYMENT", "한도초과"));
 
         mvc.perform(post("/events/EVT1/order/ORD-1/confirm").principal(AUTH)

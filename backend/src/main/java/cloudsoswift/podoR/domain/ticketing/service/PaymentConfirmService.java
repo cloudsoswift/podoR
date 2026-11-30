@@ -34,6 +34,7 @@ import java.util.List;
  * <ul>
  *   <li>A: 검증 → 좌석 AVAILABLE→SOLD → 주문 PAID → PG 승인 → 결제 COMPLETED. 하나라도 실패하면 A 전체가 롤백된다.
  *       승인 성공 뒤 A 가 롤백되면(커밋 실패 포함) 보상으로 PG 전액 취소를 부른다 — "돈은 나갔는데 표가 없는" 상태를 남기지 않는다.
+ *       승인 결과를 모르는 PG 오류(타임아웃·해석 불가 응답)면 A 안에서, 좌석 잠금을 쥔 채로 보상 취소한다.
  *       Redis 정리(선점 해제·스냅샷 evict·대기열 반납)는 커밋 뒤에만 한다 — 롤백됐는데 선점이 풀리면 안 된다.</li>
  *   <li>B: A 가 실패하면 별도 트랜잭션으로 주문 FAILED + 결제 실패 사유를 남긴다(A 롤백과 무관하게 남도록).</li>
  * </ul>
@@ -83,6 +84,7 @@ public class PaymentConfirmService {
     private static final class Attempt {
         boolean approved;      // PG 승인 성공
         boolean compensated;   // 보상 취소를 이미 호출함(중복 호출 방지)
+        boolean rolledBack;    // A 가 확실히 롤백됨(afterCompletion 이 알려 줌)
         Long serverAmount;     // 서버가 계산한 주문 금액(PG 승인·보상 취소는 이 금액으로)
         String seriesId;
         List<Long> seatSeqs;
@@ -100,14 +102,17 @@ public class PaymentConfirmService {
             recordFailure(orderNumber, e.getCode(), e.getMessage());
             throw e;
         } catch (PaymentGatewayException e) {
-            if (isOutcomeUnknown(e) && attempt.serverAmount != null) {
-                // 타임아웃·네트워크 오류·해석 불가 응답은 승인 여부를 모른다(토스는 승인했을 수 있음). 혹시 모를 승인을 되돌린다.
-                compensateOnce(attempt, paymentKey, orderNumber);
-            }
+            // 승인 결과를 모르는 오류였다면 보상 취소는 A 안에서 이미 했다(confirmInTx).
             recordFailure(orderNumber, e.code(), e.getMessage());
             throw e;
         } catch (RuntimeException e) {
             if (!attempt.approved) throw e;
+            if (attempt.rolledBack) {
+                // 확실히 롤백됐다 — afterCompletion 이 보상 취소를 했으니 DB 를 다시 읽지 않고 실패를 남긴다.
+                log.error("승인 후 주문 확정 실패(롤백) orderNumber={} paymentKey={}", orderNumber, paymentKey, e);
+                recordFailure(orderNumber, "CONFIRM_FAILED", "주문 확정 중 오류가 발생해 결제를 취소했습니다.");
+                throw e;
+            }
             // 승인 뒤 A 가 실패(커밋 실패 등). afterCompletion 이 STATUS_UNKNOWN 이면 실제로 커밋됐을 수도 있으니
             // DB 를 새 트랜잭션으로 다시 읽어 판정한다.
             Boolean committed = confirmedWith(orderNumber, paymentKey);
@@ -173,8 +178,7 @@ public class PaymentConfirmService {
         attempt.serverAmount = expected;
         attempt.seriesId = order.getEvent().getSeriesId();
         attempt.seatSeqs = seatSeqs;
-        ConfirmResult result = gateway.confirm(paymentKey, order.getOrderNumber(), expected);
-        attempt.approved = true;
+        // 승인 호출 전에 등록한다 — 승인된 뒤에 등록이 실패하면 롤백돼도 보상할 길이 없다.
         TransactionSynchronizationManager.registerSynchronization(new TransactionSynchronization() {
             @Override
             public void afterCommit() {
@@ -186,10 +190,27 @@ public class PaymentConfirmService {
             public void afterCompletion(int status) {
                 // 확실히 롤백된 경우만 여기서 취소한다. STATUS_UNKNOWN 은 커밋됐을 수 있으니 confirm() 이 DB 를 다시 읽고 판정한다.
                 if (status == STATUS_ROLLED_BACK) {
-                    compensateOnce(attempt, paymentKey, orderNumber);
+                    attempt.rolledBack = true;
+                    if (attempt.approved) {
+                        compensateOnce(attempt, paymentKey, orderNumber);
+                    }
                 }
             }
         });
+        ConfirmResult result;
+        try {
+            result = gateway.confirm(paymentKey, order.getOrderNumber(), expected);
+        } catch (PaymentGatewayException e) {
+            if (isOutcomeUnknown(e)) {
+                // 토스는 승인했을 수 있다. 좌석 잠금(위 SOLD 업데이트)을 쥔 채로 혹시 모를 승인을 되돌린다.
+                // 롤백 뒤에 취소하면, 그 사이 같은 paymentKey 의 다른 확정 요청이 잠금을 얻어 승인·커밋에 성공했을 때
+                // 늦은 취소가 그 결제를 취소해 버린다(표는 있는데 결제는 취소됨). 잠금 안에서 취소하면 그 요청은
+                // 취소된 결제로 승인을 시도하게 되어 실패한다.
+                compensateOnce(attempt, paymentKey, orderNumber);
+            }
+            throw e;
+        }
+        attempt.approved = true;
         payment.complete(paymentKey, result.method(), LocalDateTime.now());
         return new OrderCreatedResponse(order.getOrderNumber());
     }

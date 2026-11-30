@@ -8,6 +8,7 @@ import cloudsoswift.podoR.domain.ticketing.payment.PaymentGateway;
 import jakarta.persistence.EntityManager;
 import jakarta.persistence.PersistenceContext;
 import lombok.RequiredArgsConstructor;
+import lombok.extern.slf4j.Slf4j;
 import org.springframework.http.HttpStatus;
 import org.springframework.stereotype.Service;
 import org.springframework.transaction.annotation.Propagation;
@@ -31,6 +32,7 @@ import java.util.stream.Collectors;
  * PG 환불은 호출부 트랜잭션 안에서 부르므로, 실패하면 예외로 DB 변경까지 롤백된다(취소됐는데 환불 안 된 상태 방지).
  * 회차 좌석 후처리(되돌리기/삭제)와 좌석맵 캐시는 호출부 책임이다.
  */
+@Slf4j
 @Service
 @RequiredArgsConstructor
 public class CancellationService {
@@ -69,9 +71,11 @@ public class CancellationService {
             payment.cancelAmount(refunded, now, TicketingOrder.STATUS_CANCELLED.equals(order.getStatus()));
         }
         beforeRefund.run();
-        if (payment != null) {
-            // paymentKey 없는 기존 결제, MOCK 결제(게이트웨이를 toss 로 바꾼 뒤에도), 0원 환불은 PG 를 부르지 않는다.
-            if (payment.getPaymentKey() != null && !isMockPayment(payment) && refunded > 0) {
+        // paymentKey 없는 기존 결제, MOCK 결제(게이트웨이를 toss 로 바꾼 뒤에도), 0원 환불은 PG 를 부르지 않는다.
+        if (payment != null && payment.getPaymentKey() != null && refunded > 0) {
+            if (isMockPayment(payment)) {
+                log.info("모의 결제라 PG 환불을 건너뜀 orderNumber={} amount={}", order.getOrderNumber(), refunded);
+            } else {
                 if (entityManager != null) {
                     entityManager.flush();
                 }
@@ -83,7 +87,7 @@ public class CancellationService {
     }
 
     private static boolean isMockPayment(Payment payment) {
-        return "MOCK".equals(payment.getMethod()) || payment.getPaymentKey().startsWith("mock-");
+        return Payment.METHOD_MOCK.equals(payment.getMethod()) || payment.getPaymentKey().startsWith("mock-");
     }
 
     /**

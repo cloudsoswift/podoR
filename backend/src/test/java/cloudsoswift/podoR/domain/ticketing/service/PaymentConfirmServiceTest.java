@@ -33,6 +33,7 @@ import org.springframework.boot.test.context.SpringBootTest;
 import org.springframework.http.HttpStatus;
 import org.springframework.test.context.bean.override.mockito.MockitoBean;
 import jakarta.persistence.EntityManagerFactory;
+import org.springframework.jdbc.core.JdbcTemplate;
 import org.springframework.orm.jpa.JpaTransactionManager;
 import org.springframework.transaction.PlatformTransactionManager;
 import org.springframework.transaction.TransactionSystemException;
@@ -42,8 +43,11 @@ import org.springframework.transaction.support.TransactionSynchronizationManager
 import org.springframework.transaction.support.TransactionTemplate;
 import org.springframework.web.server.ResponseStatusException;
 
+import java.time.LocalDateTime;
 import java.util.List;
+import java.util.concurrent.CompletableFuture;
 import java.util.concurrent.atomic.AtomicBoolean;
+import java.util.concurrent.atomic.AtomicReference;
 
 import static org.assertj.core.api.Assertions.assertThat;
 import static org.assertj.core.api.Assertions.assertThatThrownBy;
@@ -71,6 +75,8 @@ class PaymentConfirmServiceTest {
     @Autowired PlatformTransactionManager transactionManager;
     @Autowired EntityManagerFactory entityManagerFactory;
     @Autowired TicketingOrderService ticketingOrderService;
+    @Autowired PendingOrderExpiry pendingOrderExpiry;
+    @Autowired JdbcTemplate jdbc;
 
     @MockitoBean SeatHoldService seatHoldService;
     @MockitoBean WaitingQueueService waitingQueue;
@@ -274,6 +280,49 @@ class PaymentConfirmServiceTest {
     }
 
     @Test
+    void 승인_결과를_모르면_보상취소는_좌석_잠금을_쥔_확정_트랜잭션_안에서_한다() {
+        // 롤백 뒤에 취소하면, 그 사이 같은 paymentKey 로 들어온 다른 확정이 이겨서 승인한 결제를 취소하게 된다.
+        AtomicBoolean inTx = new AtomicBoolean();
+        AtomicReference<String> seatStatusSeenInTx = new AtomicReference<>();
+        gateway.onNextCancel(() -> {
+            inTx.set(TransactionSynchronizationManager.isActualTransactionActive());
+            // 같은 트랜잭션 연결로 읽는다(영속성 컨텍스트의 엔티티는 벌크 UPDATE 이전 값이라 쓸 수 없다)
+            seatStatusSeenInTx.set(jdbc.queryForObject(
+                    "SELECT status FROM event_seat WHERE seq = ?", String.class, seats.get(0).getSeq()));
+        });
+        gateway.failNext("GATEWAY_UNAVAILABLE", "결제 대행사 통신에 실패했습니다.");
+
+        assertThatThrownBy(() -> service.confirm(EVENT_ID, user.getSeq(), orderNumber, PAYMENT_KEY, amount))
+                .isInstanceOf(PaymentGatewayException.class);
+
+        assertThat(inTx).isTrue();
+        // 확정 트랜잭션이 좌석을 SOLD 로 바꾼(잠근) 상태에서 취소가 불렸다
+        assertThat(seatStatusSeenInTx.get()).isEqualTo("SOLD");
+        assertThat(gateway.cancelCalls()).hasSize(1);
+        assertThat(seatStatuses()).containsOnly(SeatStatus.AVAILABLE);
+    }
+
+    @Test
+    void 확정_도중_방치_만료가_먼저_커밋되면_확정은_롤백되고_보상취소() {
+        // 승인 직후(확정 트랜잭션 커밋 전) 다른 스레드의 만료 스케줄러가 주문을 EXPIRED 로 커밋한다.
+        gateway.onNextConfirm(() -> CompletableFuture
+                .runAsync(() -> pendingOrderExpiry.expireStale(LocalDateTime.now().plusHours(1)))
+                .join());
+
+        assertThatThrownBy(() -> service.confirm(EVENT_ID, user.getSeq(), orderNumber, PAYMENT_KEY, amount))
+                .isInstanceOf(RuntimeException.class);
+
+        // 낙관적 락(만료가 version 을 올림)으로 확정이 롤백 → 승인된 돈은 보상 취소
+        assertThat(gateway.cancelCalls()).containsExactly(new MockPaymentGateway.CancelCall(
+                PAYMENT_KEY, amount, "주문 확정 실패", "compensate-" + orderNumber));
+        assertThat(order().getStatus()).isEqualTo(TicketingOrder.STATUS_EXPIRED);
+        assertThat(order().getItems()).extracting(i -> i.getStatus()).containsOnly("EXPIRED");
+        assertThat(payment().getStatus()).isEqualTo(Payment.STATUS_EXPIRED);
+        assertThat(seatStatuses()).containsOnly(SeatStatus.AVAILABLE);
+        verify(waitingQueue, never()).leave(anyString(), anyLong());
+    }
+
+    @Test
     void 승인_후_커밋이_실패하면_보상취소를_호출한다() {
         gateway.onNextConfirm(() -> TransactionSynchronizationManager.registerSynchronization(
                 new TransactionSynchronization() {
@@ -288,7 +337,9 @@ class PaymentConfirmServiceTest {
 
         assertThat(gateway.cancelCalls()).containsExactly(new MockPaymentGateway.CancelCall(
                 PAYMENT_KEY, amount, "주문 확정 실패", "compensate-" + orderNumber));
-        assertThat(order().getStatus()).isNotEqualTo(TicketingOrder.STATUS_PAID);
+        // 확실한 롤백이므로 DB 재조회 없이 실패를 남긴다
+        assertThat(order().getStatus()).isEqualTo(TicketingOrder.STATUS_FAILED);
+        assertThat(payment().getFailCode()).isEqualTo("CONFIRM_FAILED");
         assertThat(seatStatuses()).containsOnly(SeatStatus.AVAILABLE);
         // 롤백됐으니 선점·대기열은 그대로
         verify(seatHoldService, never()).release(anyLong(), anyString(), anyList());

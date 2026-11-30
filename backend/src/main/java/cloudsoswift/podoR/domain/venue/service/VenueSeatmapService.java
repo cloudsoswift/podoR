@@ -37,6 +37,7 @@ import java.util.LinkedHashMap;
 import java.util.LinkedHashSet;
 import java.util.List;
 import java.util.Map;
+import java.util.Objects;
 import java.util.Set;
 
 /**
@@ -258,11 +259,11 @@ public class VenueSeatmapService {
                 } catch (PaymentGatewayException e) {
                     log.warn("배치 변경 환불 실패 order={} code={} message={}",
                             order.getOrderNumber(), e.code(), e.getMessage());
-                    failures.add(new FailedRefund(order.getOrderNumber(), order.getEvent().getEventId(),
+                    failures.add(FailedRefund.pg(order.getOrderNumber(), order.getEvent().getEventId(),
                             e.code(), e.getMessage()));
                 } catch (RuntimeException e) {
                     log.warn("배치 변경 취소 실패 order={}", order.getOrderNumber(), e);
-                    failures.add(new FailedRefund(order.getOrderNumber(), order.getEvent().getEventId(),
+                    failures.add(FailedRefund.other(order.getOrderNumber(), order.getEvent().getEventId(),
                             e.getClass().getSimpleName(), e.getMessage()));
                 }
             });
@@ -275,6 +276,9 @@ public class VenueSeatmapService {
             // (READ COMMITTED 격리 수준 — Postgres 기본값 — 에 기대어 안쪽 커밋이 바깥 트랜잭션에 보인다.)
             byOrder.keySet().forEach(entityManager::refresh);
             toCancel.forEach(entityManager::refresh);
+            // 결제도 함께 읽어 둔 것이라(fetch join) 같은 이유로 다시 읽는다 — 지금은 건드리지 않지만 stale 상태를 남기지 않는다.
+            byOrder.keySet().stream().map(TicketingOrder::getPayment).filter(Objects::nonNull)
+                    .forEach(entityManager::refresh);
             items.forEach(TicketingItem::detachEventSeat);
             // 연결 끊기를 먼저 DB 에 내보내야 회차 좌석 벌크 삭제가 FK 에 걸리지 않는다.
             ticketingItemRepository.flush();

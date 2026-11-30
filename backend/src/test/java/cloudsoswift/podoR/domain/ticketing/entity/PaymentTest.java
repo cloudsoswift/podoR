@@ -37,4 +37,13 @@ class PaymentTest {
         assertThat(p.getFailMessage()).isEqualTo("카드 거절");
         assertThat(p.getPaidAt()).isNull();
     }
+
+    @Test
+    void expire_는_EXPIRED_이고_paidAt_없음() {
+        Payment p = Payment.ready(null, 30000L);
+        p.expire();
+        assertThat(p.getStatus()).isEqualTo(Payment.STATUS_EXPIRED);
+        assertThat(p.getPaidAt()).isNull();
+        assertThat(p.getPaymentKey()).isNull();
+    }
 }

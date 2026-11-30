@@ -49,11 +49,11 @@ public class TicketingExceptionHandler {
                 "다른 요청과 동시에 처리되었습니다. 예매 내역을 다시 확인해 주세요.");
     }
 
-    /** 공연장 배치 변경 일괄 취소 중 일부 환불 실패: 502, failures 에 주문번호·회차·PG 사유. */
+    /** 공연장 배치 변경 일괄 취소 중 일부 실패: PG 환불 실패가 있으면 502, 아니면 409. failures 에 주문번호·회차·사유. */
     @ExceptionHandler(RefundFailedException.class)
     public ProblemDetail handleRefundFailed(RefundFailedException e) {
-        log.warn("배치 변경 환불 실패 {}", e.getFailures());
-        ProblemDetail pd = ProblemDetail.forStatusAndDetail(HttpStatus.BAD_GATEWAY, e.getMessage());
+        log.warn("배치 변경 취소 실패 {}", e.getFailures());
+        ProblemDetail pd = ProblemDetail.forStatusAndDetail(e.getStatus(), e.getMessage());
         pd.setProperty("failures", e.getFailures());
         return pd;
     }

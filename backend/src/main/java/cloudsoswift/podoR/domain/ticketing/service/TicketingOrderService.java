@@ -145,8 +145,9 @@ public class TicketingOrderService {
 
     /**
      * 결제 준비: 선점을 재검증하고 PENDING 주문 + READY 결제를 만든다(좌석은 아직 팔지 않는다).
-     * 같은 사용자·회차에 PENDING 이 있으면 좌석 집합이 같을 때 그대로 돌려주고,
-     * 다르면 기존 주문을 FAILED(REPLACED)로 닫고 새로 만든다. 선점은 PENDING TTL 로 연장한다.
+     * 같은 사용자·회차에 PENDING 이 있으면 좌석 집합이 같을 때 그대로 돌려주고(만료 시계는 갱신),
+     * 다르면 기존 주문을 FAILED(REPLACED)로 닫고 새로 만든다. 같은 좌석의 여분(동시 준비)은 FAILED(DUPLICATE).
+     * 선점은 PENDING TTL 로 연장한다.
      */
     @Transactional
     public PreparedOrderResponse prepareOrder(String eventId, Long userSeq, List<Long> seatSeqs) {
@@ -173,9 +174,17 @@ public class TicketingOrderService {
                 .filter(p -> new HashSet<>(p.eventSeatSeqs()).equals(requested))
                 .findFirst().orElse(null);
         for (TicketingOrder p : pendings) {
-            if (p != order) closeReplaced(p);
+            if (p == order) continue;
+            if (new HashSet<>(p.eventSeatSeqs()).equals(requested)) {
+                closeReplaced(p, "DUPLICATE", "같은 좌석의 중복 주문");
+            } else {
+                closeReplaced(p, "REPLACED", "다른 좌석으로 다시 주문");
+            }
         }
-        if (order == null) {
+        if (order != null) {
+            // 재사용: 선점을 아래에서 다시 연장하므로 방치 만료 시계도 함께 되돌린다(안 그러면 14분에 새로고침한 주문이 1분 뒤 만료).
+            order.renewPending(LocalDateTime.now());
+        } else {
             User user = userRepository.findById(userSeq)
                     .orElseThrow(() -> new ResponseStatusException(HttpStatus.UNAUTHORIZED, "user not found"));
             order = TicketingOrder.pending(event, user, generateOrderNumber(), seats);
@@ -188,13 +197,13 @@ public class TicketingOrderService {
                 orderName(event, seatSeqs.size()));
     }
 
-    private void closeReplaced(TicketingOrder old) {
+    private void closeReplaced(TicketingOrder old, String code, String message) {
         old.markFailed();
         Payment payment = old.getPayment();
         if (payment == null && old.getSeq() != null) {
             payment = paymentRepository.findByTicketingOrder_Seq(old.getSeq()).orElse(null);
         }
-        if (payment != null) payment.fail("REPLACED", "다른 좌석으로 다시 주문");
+        if (payment != null) payment.fail(code, message);
     }
 
     private static String orderName(Event event, int seatCount) {

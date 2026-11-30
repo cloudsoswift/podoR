@@ -127,9 +127,9 @@ class PendingOrderExpiryTest {
         em.clear();
         List<Long> seqs = List.of(stale.getSeq(), raced.getSeq());
 
-        int expired = orderRepository.markExpired(seqs, "PENDING", "EXPIRED");
-        itemRepository.markStatusByOrderSeqs(seqs, "EXPIRED", "PENDING", "EXPIRED");
-        paymentRepository.markExpiredByOrderSeqs(seqs, "EXPIRED", "READY", "EXPIRED");
+        int expired = orderRepository.updateStatus(seqs, "PENDING", "EXPIRED");
+        itemRepository.updateStatusByOrderSeqs(seqs, "EXPIRED", "PENDING", "EXPIRED");
+        paymentRepository.updateStatusByOrderSeqs(seqs, "EXPIRED", "READY", "EXPIRED");
         em.clear();
 
         assertThat(expired).isEqualTo(1);

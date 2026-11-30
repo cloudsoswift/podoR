@@ -35,6 +35,7 @@ import org.junit.jupiter.api.Test;
 import org.springframework.beans.factory.annotation.Autowired;
 import org.springframework.boot.test.context.SpringBootTest;
 import org.springframework.test.context.bean.override.mockito.MockitoBean;
+import org.springframework.test.util.ReflectionTestUtils;
 
 import java.time.LocalDateTime;
 import java.util.List;
@@ -122,7 +123,7 @@ class VenueSeatmapRefundTest {
             EventSeat es = eventSeatRepository.save(EntityFixtures.eventSeat(event, s, SeatStatus.SOLD, 0L));
             EntityFixtures.item(order, es);
         }
-        org.springframework.test.util.ReflectionTestUtils.setField(order, "totalPrice", 10000 * seats.length);
+        ReflectionTestUtils.setField(order, "totalPrice", 10000 * seats.length);
         orderRepository.save(order);
         Payment payment = Payment.builder().ticketingOrder(order).method("카드").amount(10000L * seats.length).build();
         payment.complete(paymentKey, "카드", LocalDateTime.now());
@@ -150,7 +151,7 @@ class VenueSeatmapRefundTest {
         assertThatThrownBy(() -> save("{\"v\":2}", 2, off("A", 1), off("A", 2)))
                 .isInstanceOfSatisfying(RefundFailedException.class, e -> {
                     assertThat(e.getFailures()).containsExactly(
-                            new FailedRefund("VR-O2", "VR-EVT", "PROVIDER_ERROR", "일시적인 오류입니다."));
+                            FailedRefund.pg("VR-O2", "VR-EVT", "PROVIDER_ERROR", "일시적인 오류입니다."));
                     assertThat(e.getMessage()).isEqualTo("환불에 실패한 예매가 있습니다: VR-O2");
                 });
 
@@ -210,8 +211,11 @@ class VenueSeatmapRefundTest {
 
         TicketingOrder after = order("VR-O1");
         assertThat(after.getStatus()).isEqualTo("PARTIALLY_CANCELLED");
+        assertThat(after.getTotalPrice()).isEqualTo(10000);
         TicketingItem cancelled = after.getItems().stream()
                 .filter(i -> i.getSeatNumber() == 1).findFirst().orElseThrow();
+        // 회차 좌석이 지워져도 항목의 좌석 스냅샷은 남는다
+        assertThat(cancelled.getRowNumber()).isEqualTo("A");
         assertThat(cancelled.getStatus()).isEqualTo(TicketingItem.STATUS_CANCELLED);
         assertThat(cancelled.getCancelReason()).isEqualTo(CancelReason.VENUE_CHANGE);
         assertThat(cancelled.getRefundAmount()).isEqualTo(10000);
@@ -224,6 +228,7 @@ class VenueSeatmapRefundTest {
         assertThat(payment("VR-O1").getCancelledAmount()).isEqualTo(10000L);
         assertThat(payment("VR-O1").getStatus()).isEqualTo("PARTIALLY_CANCELLED");
         assertThat(eventSeatRepository.count()).isEqualTo(1);
+        assertThat(seatAt("A", 1).getIsAvailable()).isFalse();
         assertThat(gateway.cancelCalls()).singleElement()
                 .satisfies(c -> assertThat(c.cancelAmount()).isEqualTo(10000L));
         verify(snapshotCache).evict("VR-EVT");

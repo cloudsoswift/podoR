@@ -1,13 +1,13 @@
 package cloudsoswift.podoR.domain.ticketing.repository;
 
-import java.util.Collection;
-import org.springframework.data.jpa.repository.Modifying;
 import cloudsoswift.podoR.domain.ticketing.entity.TicketingOrder;
 import org.springframework.data.jpa.repository.JpaRepository;
+import org.springframework.data.jpa.repository.Modifying;
 import org.springframework.data.jpa.repository.Query;
 import org.springframework.data.repository.query.Param;
 
 import java.time.LocalDateTime;
+import java.util.Collection;
 import java.util.List;
 import java.util.Optional;
 
@@ -57,5 +57,5 @@ public interface TicketingOrderRepository extends JpaRepository<TicketingOrder, 
     @Modifying(flushAutomatically = true, clearAutomatically = true)
     @Query("UPDATE TicketingOrder o SET o.status = :to, o.version = o.version + 1 " +
             "WHERE o.seq IN :seqs AND o.status = :from")
-    int markExpired(@Param("seqs") Collection<Long> seqs, @Param("from") String from, @Param("to") String to);
+    int updateStatus(@Param("seqs") Collection<Long> seqs, @Param("from") String from, @Param("to") String to);
 }

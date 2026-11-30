@@ -26,8 +26,17 @@ public class Payment {
     @Column(name = "payment_method", length = 50)
     private String method;
 
+    public static final String STATUS_READY = "READY";
+    public static final String STATUS_COMPLETED = "COMPLETED";
+    public static final String STATUS_FAILED = "FAILED";
+    public static final String STATUS_EXPIRED = "EXPIRED";
+    public static final String STATUS_PARTIALLY_CANCELLED = "PARTIALLY_CANCELLED";
+    public static final String STATUS_CANCELLED = "CANCELLED";
+    /** 모의 결제의 method. 환불 시 PG 를 부르지 않는다. */
+    public static final String METHOD_MOCK = "MOCK";
+
     @Column(name = "payment_status", nullable = false, length = 50)
-    private String status;   // COMPLETED / PARTIALLY_CANCELLED / CANCELLED
+    private String status;   // READY / COMPLETED / FAILED / EXPIRED / PARTIALLY_CANCELLED / CANCELLED
 
     @Column(name = "payment_amount", nullable = false)
     private Long amount;
@@ -57,7 +66,7 @@ public class Payment {
         this.ticketingOrder = ticketingOrder;
         this.method = method;
         this.amount = amount;
-        this.status = "COMPLETED";
+        this.status = STATUS_COMPLETED;
         this.cancelledAmount = 0L;
         this.paidAt = LocalDateTime.now();
     }
@@ -67,7 +76,7 @@ public class Payment {
         Payment p = new Payment();
         p.ticketingOrder = order;
         p.amount = amount;
-        p.status = "READY";
+        p.status = STATUS_READY;
         p.cancelledAmount = 0L;
         return p;
     }
@@ -75,18 +84,18 @@ public class Payment {
     public void complete(String paymentKey, String method, LocalDateTime at) {
         this.paymentKey = paymentKey;
         this.method = method;
-        this.status = "COMPLETED";
+        this.status = STATUS_COMPLETED;
         this.paidAt = at;
     }
 
     public void fail(String code, String message) {
-        this.status = "FAILED";
+        this.status = STATUS_FAILED;
         this.failCode = code;
         this.failMessage = message;
     }
 
     public void expire() {
-        this.status = "EXPIRED";
+        this.status = STATUS_EXPIRED;
     }
 
     /**
@@ -96,10 +105,10 @@ public class Payment {
     public void cancelAmount(long refunded, LocalDateTime at, boolean fullyCancelled) {
         this.cancelledAmount += refunded;
         if (fullyCancelled) {
-            this.status = "CANCELLED";
+            this.status = STATUS_CANCELLED;
             this.cancelledAt = at;
         } else {
-            this.status = "PARTIALLY_CANCELLED";
+            this.status = STATUS_PARTIALLY_CANCELLED;
         }
     }
 }

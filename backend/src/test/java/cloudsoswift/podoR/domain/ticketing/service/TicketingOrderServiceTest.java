@@ -21,13 +21,17 @@ import cloudsoswift.podoR.domain.ticketing.entity.Payment;
 import cloudsoswift.podoR.domain.ticketing.entity.TicketingItem;
 import cloudsoswift.podoR.domain.ticketing.entity.TicketingOrder;
 import cloudsoswift.podoR.domain.ticketing.hold.SeatHoldService;
+import cloudsoswift.podoR.domain.ticketing.payment.MockPaymentGateway;
 import cloudsoswift.podoR.domain.ticketing.payment.PaymentProperties;
 import cloudsoswift.podoR.domain.ticketing.repository.PaymentRepository;
 import cloudsoswift.podoR.domain.ticketing.repository.TicketingItemRepository;
 import cloudsoswift.podoR.domain.ticketing.repository.TicketingOrderRepository;
+import cloudsoswift.podoR.domain.user.entity.User;
 import cloudsoswift.podoR.domain.user.repository.UserRepository;
+import cloudsoswift.podoR.domain.venue.entity.Venue;
 import org.junit.jupiter.api.Test;
 import org.junit.jupiter.api.extension.ExtendWith;
+import org.mockito.ArgumentCaptor;
 import org.mockito.InjectMocks;
 import org.mockito.Mock;
 import org.mockito.Spy;
@@ -59,8 +63,7 @@ class TicketingOrderServiceTest {
     @Mock SeatVersionGenerator seatVersionGenerator;
     @Mock SeatViewSnapshotCache snapshotCache;
     @Mock WaitingQueueService waitingQueue;
-    cloudsoswift.podoR.domain.ticketing.payment.MockPaymentGateway gateway =
-            new cloudsoswift.podoR.domain.ticketing.payment.MockPaymentGateway();
+    MockPaymentGateway gateway = new MockPaymentGateway();
     @Spy CancellationService cancellationService = new CancellationService(
             new DefaultRefundPolicy(new RefundProperties(Duration.ofMinutes(30))), gateway);
 
@@ -226,17 +229,17 @@ class TicketingOrderServiceTest {
         EventSeat s1 = mockSeat(1L, event, SeatStatus.AVAILABLE, 10000);
         EventSeat s2 = mockSeat(2L, event, SeatStatus.AVAILABLE, 20000);
         when(eventSeatRepository.findAllById(seats)).thenReturn(List.of(s1, s2));
-        when(userRepository.findById(USER)).thenReturn(Optional.of(mock(cloudsoswift.podoR.domain.user.entity.User.class)));
+        when(userRepository.findById(USER)).thenReturn(Optional.of(mock(User.class)));
         when(ticketingOrderRepository.findPendingByUserAndEvent(USER, 1L)).thenReturn(List.of());
 
         PreparedOrderResponse r = service.prepareOrder(EVENT_ID, USER, seats);
 
-        org.mockito.ArgumentCaptor<TicketingOrder> oc = org.mockito.ArgumentCaptor.forClass(TicketingOrder.class);
+        ArgumentCaptor<TicketingOrder> oc = ArgumentCaptor.forClass(TicketingOrder.class);
         verify(ticketingOrderRepository).save(oc.capture());
         TicketingOrder saved = oc.getValue();
         assertThat(saved.getStatus()).isEqualTo(TicketingOrder.STATUS_PENDING);
         assertThat(saved.getTotalPrice()).isEqualTo(30000);
-        org.mockito.ArgumentCaptor<Payment> pc = org.mockito.ArgumentCaptor.forClass(Payment.class);
+        ArgumentCaptor<Payment> pc = ArgumentCaptor.forClass(Payment.class);
         verify(paymentRepository).save(pc.capture());
         assertThat(pc.getValue().getStatus()).isEqualTo("READY");
         assertThat(pc.getValue().getAmount()).isEqualTo(30000L);
@@ -253,7 +256,7 @@ class TicketingOrderServiceTest {
         stubPrepare(event, seats);
         EventSeat s1 = mockSeat(1L, event, SeatStatus.AVAILABLE, 10000);
         when(eventSeatRepository.findAllById(seats)).thenReturn(List.of(s1));
-        when(userRepository.findById(USER)).thenReturn(Optional.of(mock(cloudsoswift.podoR.domain.user.entity.User.class)));
+        when(userRepository.findById(USER)).thenReturn(Optional.of(mock(User.class)));
         when(ticketingOrderRepository.findPendingByUserAndEvent(USER, 1L)).thenReturn(List.of());
 
         service.prepareOrder(EVENT_ID, USER, seats);
@@ -262,7 +265,7 @@ class TicketingOrderServiceTest {
     }
 
     private TicketingOrder pendingOrder(Event event, EventSeat... seats) {
-        cloudsoswift.podoR.domain.user.entity.User owner = mock(cloudsoswift.podoR.domain.user.entity.User.class);
+        User owner = mock(User.class);
         return TicketingOrder.pending(event, owner, "OLD-1", List.of(seats));
     }
 
@@ -275,11 +278,15 @@ class TicketingOrderServiceTest {
         EventSeat s2 = mockSeat(2L, event, SeatStatus.AVAILABLE, 20000);
         when(eventSeatRepository.findAllById(seats)).thenReturn(List.of(s2, s1));
         TicketingOrder existing = pendingOrder(event, s1, s2);
+        LocalDateTime staleOrderedAt = LocalDateTime.now().minusMinutes(14);
+        ReflectionTestUtils.setField(existing, "orderedAt", staleOrderedAt);
         when(ticketingOrderRepository.findPendingByUserAndEvent(USER, 1L)).thenReturn(List.of(existing));
 
         PreparedOrderResponse r = service.prepareOrder(EVENT_ID, USER, seats);
 
         assertThat(r.orderNumber()).isEqualTo("OLD-1");
+        // 선점을 다시 15분 연장하므로 방치 만료 시계도 지금부터 다시 센다(14분에 새로고침해도 1분 뒤 만료되지 않게)
+        assertThat(existing.getOrderedAt()).isAfter(staleOrderedAt.plusMinutes(13));
         assertThat(r.amount()).isEqualTo(30000);
         assertThat(existing.getStatus()).isEqualTo(TicketingOrder.STATUS_PENDING);
         verify(ticketingOrderRepository, never()).save(any());
@@ -295,7 +302,7 @@ class TicketingOrderServiceTest {
         EventSeat s1 = mockSeat(1L, event, SeatStatus.AVAILABLE, 10000);
         EventSeat s3 = mockSeat(3L, event, SeatStatus.AVAILABLE, 5000);
         when(eventSeatRepository.findAllById(seats)).thenReturn(List.of(s3));
-        when(userRepository.findById(USER)).thenReturn(Optional.of(mock(cloudsoswift.podoR.domain.user.entity.User.class)));
+        when(userRepository.findById(USER)).thenReturn(Optional.of(mock(User.class)));
         TicketingOrder existing = pendingOrder(event, s1);
         Payment oldPayment = Payment.ready(existing, 10000L);
         ReflectionTestUtils.setField(existing, "payment", oldPayment);
@@ -319,7 +326,7 @@ class TicketingOrderServiceTest {
         stubPrepare(event, seats);
         EventSeat s1 = mockSeat(1L, event, SeatStatus.AVAILABLE, 10000);
         when(eventSeatRepository.findAllById(seats)).thenReturn(List.of(s1));
-        cloudsoswift.podoR.domain.user.entity.User owner = mock(cloudsoswift.podoR.domain.user.entity.User.class);
+        User owner = mock(User.class);
         TicketingOrder newest = TicketingOrder.pending(event, owner, "NEW-1", List.of(s1));
         TicketingOrder older = TicketingOrder.pending(event, owner, "OLD-1", List.of(s1));
         Payment olderPayment = Payment.ready(older, 10000L);
@@ -331,8 +338,46 @@ class TicketingOrderServiceTest {
         assertThat(r.orderNumber()).isEqualTo("NEW-1");
         assertThat(newest.getStatus()).isEqualTo(TicketingOrder.STATUS_PENDING);
         assertThat(older.getStatus()).isEqualTo(TicketingOrder.STATUS_FAILED);
-        assertThat(olderPayment.getFailCode()).isEqualTo("REPLACED");
+        // 같은 좌석의 여분이므로 "다른 좌석으로 다시 주문"(REPLACED)이 아니다
+        assertThat(olderPayment.getFailCode()).isEqualTo("DUPLICATE");
+        assertThat(olderPayment.getFailMessage()).isEqualTo("같은 좌석의 중복 주문");
         verify(ticketingOrderRepository, never()).save(any());
+    }
+
+    @Test
+    void 준비_중_이미_팔린_좌석이_있으면_409_이고_주문을_만들지_않는다() {
+        Event event = mockEvent();
+        List<Long> seats = List.of(1L, 2L);
+        stubPrepare(event, seats);
+        EventSeat s1 = mockSeat(1L, event, SeatStatus.AVAILABLE, 10000);
+        EventSeat s2 = mockSeat(2L, event, SeatStatus.SOLD, 20000);
+        when(eventSeatRepository.findAllById(seats)).thenReturn(List.of(s1, s2));
+
+        assertThatThrownBy(() -> service.prepareOrder(EVENT_ID, USER, seats))
+                .isInstanceOf(ResponseStatusException.class).hasMessageContaining("409");
+        verify(ticketingOrderRepository, never()).save(any());
+        verify(paymentRepository, never()).save(any());
+        verify(seatHoldService, never()).extend(anyLong(), anyString(), anyList(), any());
+    }
+
+    @Test
+    void 준비의_한도_계산은_선점_수를_더하지_않는다() {
+        // 준비하는 좌석은 이미 내가 선점한 좌석이라, held 를 더하면 같은 좌석을 두 번 세어 한도에 걸린다.
+        Event event = mockEvent();
+        List<Long> seats = List.of(1L, 2L, 3L, 4L);
+        stubPrepare(event, seats);
+        lenient().when(seatHoldService.heldCountInSeries(USER, SERIES)).thenReturn(4);
+        List<EventSeat> es = List.of(
+                mockSeat(1L, event, SeatStatus.AVAILABLE, 1000), mockSeat(2L, event, SeatStatus.AVAILABLE, 1000),
+                mockSeat(3L, event, SeatStatus.AVAILABLE, 1000), mockSeat(4L, event, SeatStatus.AVAILABLE, 1000));
+        when(eventSeatRepository.findAllById(seats)).thenReturn(es);
+        when(userRepository.findById(USER)).thenReturn(Optional.of(mock(User.class)));
+        when(ticketingOrderRepository.findPendingByUserAndEvent(USER, 1L)).thenReturn(List.of());
+
+        PreparedOrderResponse r = service.prepareOrder(EVENT_ID, USER, seats);
+
+        assertThat(r.amount()).isEqualTo(4000);
+        verify(seatHoldService, never()).heldCountInSeries(anyLong(), anyString());
     }
 
     @Test
@@ -387,7 +432,7 @@ class TicketingOrderServiceTest {
     }
 
     private TicketingOrder paidOrder(Event event, TicketingItem... items) {
-        cloudsoswift.podoR.domain.user.entity.User owner = mock(cloudsoswift.podoR.domain.user.entity.User.class);
+        User owner = mock(User.class);
         lenient().when(owner.getSeq()).thenReturn(USER);
         int total = 0;
         for (TicketingItem i : items) total += i.getPrice();
@@ -538,7 +583,7 @@ class TicketingOrderServiceTest {
         Event event = mockEvent();
         LocalDateTime show = LocalDateTime.of(2026, 12, 1, 19, 0);
         when(event.getEventDate()).thenReturn(show);
-        when(event.getVenue()).thenReturn(cloudsoswift.podoR.domain.venue.entity.Venue.builder().name("v").address("a").build());
+        when(event.getVenue()).thenReturn(Venue.builder().name("v").address("a").build());
         paidOrder(event, paidItem(11L, mockSeat(1L, event, SeatStatus.SOLD, 10000), 10000));
 
         assertThat(service.getMyOrder(USER, "O1").getCancellableUntil()).isEqualTo(show.minusMinutes(30));

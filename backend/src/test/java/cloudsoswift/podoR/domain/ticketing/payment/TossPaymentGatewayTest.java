@@ -8,6 +8,7 @@ import org.springframework.http.MediaType;
 import org.springframework.test.web.client.MockRestServiceServer;
 import org.springframework.web.client.RestClient;
 
+import java.net.SocketTimeoutException;
 import java.nio.charset.StandardCharsets;
 import java.time.Duration;
 import java.util.Base64;
@@ -18,6 +19,7 @@ import static org.springframework.test.web.client.match.MockRestRequestMatchers.
 import static org.springframework.test.web.client.match.MockRestRequestMatchers.header;
 import static org.springframework.test.web.client.match.MockRestRequestMatchers.method;
 import static org.springframework.test.web.client.match.MockRestRequestMatchers.requestTo;
+import static org.springframework.test.web.client.response.MockRestResponseCreators.withException;
 import static org.springframework.test.web.client.response.MockRestResponseCreators.withStatus;
 import static org.springframework.test.web.client.response.MockRestResponseCreators.withSuccess;
 
@@ -84,5 +86,39 @@ class TossPaymentGatewayTest {
                 new PaymentProperties.Toss("", BASE, Duration.ofSeconds(5)));
         assertThatThrownBy(() -> new TossPaymentGateway(props, RestClient.builder()))
                 .isInstanceOf(IllegalStateException.class);
+    }
+
+    @Test
+    void 통신_실패_타임아웃은_GATEWAY_UNAVAILABLE() {
+        server.expect(requestTo(BASE + "/v1/payments/confirm"))
+                .andRespond(withException(new SocketTimeoutException("Read timed out")));
+
+        assertThatThrownBy(() -> gateway.confirm("pk", "o", 1))
+                .isInstanceOfSatisfying(PaymentGatewayException.class,
+                        e -> assertThat(e.code()).isEqualTo("GATEWAY_UNAVAILABLE"));
+    }
+
+    @Test
+    void JSON_이_아닌_5xx_응답은_UNKNOWN() {
+        server.expect(requestTo(BASE + "/v1/payments/confirm"))
+                .andRespond(withStatus(HttpStatus.BAD_GATEWAY).contentType(MediaType.TEXT_HTML)
+                        .body("<html>502 Bad Gateway</html>"));
+
+        assertThatThrownBy(() -> gateway.confirm("pk", "o", 1))
+                .isInstanceOfSatisfying(PaymentGatewayException.class,
+                        e -> assertThat(e.code()).isEqualTo("UNKNOWN"));
+    }
+
+    @Test
+    void 코드_없는_JSON_에러_응답도_UNKNOWN_이고_메시지는_살린다() {
+        server.expect(requestTo(BASE + "/v1/payments/confirm"))
+                .andRespond(withStatus(HttpStatus.INTERNAL_SERVER_ERROR).contentType(MediaType.APPLICATION_JSON)
+                        .body("{\"message\":\"잠시 후 다시 시도\"}"));
+
+        assertThatThrownBy(() -> gateway.confirm("pk", "o", 1))
+                .isInstanceOfSatisfying(PaymentGatewayException.class, e -> {
+                    assertThat(e.code()).isEqualTo("UNKNOWN");
+                    assertThat(e.getMessage()).isEqualTo("잠시 후 다시 시도");
+                });
     }
 }

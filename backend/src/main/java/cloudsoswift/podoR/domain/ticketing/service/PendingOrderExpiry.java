@@ -1,5 +1,6 @@
 package cloudsoswift.podoR.domain.ticketing.service;
 
+import cloudsoswift.podoR.domain.ticketing.entity.Payment;
 import cloudsoswift.podoR.domain.ticketing.entity.TicketingItem;
 import cloudsoswift.podoR.domain.ticketing.entity.TicketingOrder;
 import cloudsoswift.podoR.domain.ticketing.payment.PaymentProperties;
@@ -33,10 +34,11 @@ public class PendingOrderExpiry {
         }
         // 주문을 먼저 PENDING 조건으로 만료시키고, 항목·결제는 "만료된 주문"의 PENDING/READY 만 바꾼다.
         // 그 사이 확정(PAID)된 주문은 어느 단계에서도 건드리지 않는다.
-        int expired = orderRepository.markExpired(seqs, TicketingOrder.STATUS_PENDING, TicketingOrder.STATUS_EXPIRED);
-        itemRepository.markStatusByOrderSeqs(seqs, TicketingOrder.STATUS_EXPIRED,
+        int expired = orderRepository.updateStatus(seqs, TicketingOrder.STATUS_PENDING, TicketingOrder.STATUS_EXPIRED);
+        itemRepository.updateStatusByOrderSeqs(seqs, TicketingOrder.STATUS_EXPIRED,
                 TicketingItem.STATUS_PENDING, TicketingItem.STATUS_EXPIRED);
-        paymentRepository.markExpiredByOrderSeqs(seqs, TicketingOrder.STATUS_EXPIRED, "READY", "EXPIRED");
+        paymentRepository.updateStatusByOrderSeqs(seqs, TicketingOrder.STATUS_EXPIRED,
+                Payment.STATUS_READY, Payment.STATUS_EXPIRED);
         return expired;
     }
 }
