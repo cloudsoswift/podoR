@@ -174,3 +174,23 @@ test("결제창에서 bfcache 로 돌아오면(pageshow persisted) 버튼과 이
   expect(await screen.findByRole("button", { name: "결제하기" })).toBeEnabled();
   expect(isPaymentRedirect("E1")).toBe(false);
 });
+
+test("결제창을 닫으면 alert 없이 다시 결제할 수 있다고 안내한다", async () => {
+  process.env.NEXT_PUBLIC_TOSS_CLIENT_KEY = "test_gck_key";
+  stub();
+  const alertSpy = jest.spyOn(window, "alert").mockImplementation(() => {});
+  mockWidgets.requestPayment.mockRejectedValueOnce(
+    Object.assign(new Error("취소되었습니다."), { code: "USER_CANCEL" }),
+  );
+  await renderPage();
+
+  const button = await screen.findByRole("button", { name: "결제하기" });
+  await waitFor(() => expect(button).toBeEnabled());
+  await userEvent.click(button);
+
+  expect(await screen.findByText("결제를 취소했어요. 다시 결제할 수 있어요.")).toBeInTheDocument();
+  expect(alertSpy).not.toHaveBeenCalled();
+  expect(button).toBeEnabled();
+  expect(isPaymentRedirect("E1")).toBe(false);
+  alertSpy.mockRestore();
+});

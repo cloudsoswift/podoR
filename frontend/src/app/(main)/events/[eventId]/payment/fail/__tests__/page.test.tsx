@@ -16,6 +16,8 @@ jest.mock("next/navigation", () => ({
 function stub() {
   const bodies: unknown[] = [];
   server.use(
+    // 기본: 결제되지 않은 주문(예매 상세는 결제된 주문만 보여 준다)
+    http.get(`${BASE_URL}/users/mytickets/N1`, () => new HttpResponse(null, { status: 404 })),
     http.post(`${BASE_URL}/events/E1/order/N1/fail`, async ({ request }) => {
       bodies.push(await request.json());
       return new HttpResponse(null, { status: 204 });
@@ -78,4 +80,20 @@ test("다시_결제하기_링크에_좌석유지", async () => {
     "/events/E1/seats/payment?seats=1,2",
   );
   expect(screen.getByRole("link", { name: "좌석 다시 선택" })).toHaveAttribute("href", "/events/E1/seats");
+});
+
+test("이미 결제가 끝난 주문이면 완료 안내와 예매 내역 링크를 보여준다", async () => {
+  stub();
+  server.use(
+    http.get(`${BASE_URL}/users/mytickets/N1`, () => HttpResponse.json({ orderNumber: "N1", status: "PAID" })),
+  );
+  mockSearch = new URLSearchParams(
+    "orderNumber=N1&seats=1,2&code=DUPLICATED_ORDER_ID&message=이미 승인 및 취소가 진행된 중복된 주문번호 입니다.",
+  );
+
+  await renderPage();
+
+  expect(await screen.findByText("이미 결제가 완료된 주문입니다.")).toBeInTheDocument();
+  expect(screen.getByRole("link", { name: "예매 내역 보기" })).toHaveAttribute("href", "/order/N1/complete");
+  expect(screen.queryByRole("link", { name: "다시 결제하기" })).not.toBeInTheDocument();
 });

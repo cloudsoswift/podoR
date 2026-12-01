@@ -12,6 +12,12 @@ type Phase =
   | { kind: "ready"; order: PreparedOrder }
   | { kind: "error"; message: string };
 
+/** 사용자가 결제창을 닫은 경우(SDK 가 던지는 USER_CANCEL, 리다이렉트 흐름의 PAY_PROCESS_CANCELED). */
+function isUserCancel(e: unknown): boolean {
+  const code = typeof e === "object" && e !== null ? (e as { code?: unknown }).code : undefined;
+  return code === "USER_CANCEL" || code === "PAY_PROCESS_CANCELED";
+}
+
 export default function PaymentPage({
   params,
 }: {
@@ -28,6 +34,7 @@ export default function PaymentPage({
   const [widgetReady, setWidgetReady] = useState(false);
   const [paying, setPaying] = useState(false);
   const [done, setDone] = useState(false);
+  const [notice, setNotice] = useState<string | null>(null);
   const widgetsRef = useRef<TossPaymentsWidgets | null>(null);
 
   // 준비 → (키가 있으면) 위젯 렌더. StrictMode 의 effect 재실행에서 위젯을 두 번 그리면 SDK 가
@@ -113,6 +120,7 @@ export default function PaymentPage({
     const widgets = widgetsRef.current;
     if (!widgets) return;
     setPaying(true);
+    setNotice(null);
     const origin = window.location.origin;
     markPaymentRedirect(eventId); // 이 뒤의 beforeunload·pagehide 에서 선점·입장권을 반납하지 않게
     try {
@@ -126,9 +134,14 @@ export default function PaymentPage({
         })}`,
       });
     } catch (e) {
-      // 결제창을 띄우지 못함(파라미터 오류 등) — 페이지에 남으므로 이동 표시를 되돌린다.
+      // 결제창을 닫았거나(PC 는 failUrl 대신 여기로 온다) 띄우지 못함 — 페이지에 남으므로 이동 표시를 되돌린다.
       clearPaymentRedirect(eventId);
       setPaying(false);
+      if (isUserCancel(e)) {
+        // 선점·주문은 그대로라 바로 다시 결제할 수 있다. "취소되었습니다" alert 는 예매 취소로 오해되기 쉽다.
+        setNotice("결제를 취소했어요. 다시 결제할 수 있어요.");
+        return;
+      }
       alert(e instanceof Error && e.message ? e.message : "결제창을 열지 못했습니다.");
     }
   }
@@ -184,6 +197,8 @@ export default function PaymentPage({
           <div id="agreement" />
         </div>
       )}
+
+      {notice && <p className="text-sm text-gray-600">{notice}</p>}
 
       {order && clientKey && (
         <button
