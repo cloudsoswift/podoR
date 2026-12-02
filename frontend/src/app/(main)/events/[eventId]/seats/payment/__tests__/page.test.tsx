@@ -1,5 +1,5 @@
 import { Suspense } from "react";
-import { act, render, screen, waitFor } from "@testing-library/react";
+import { act, cleanup, render, screen, waitFor } from "@testing-library/react";
 import userEvent from "@testing-library/user-event";
 import { http, HttpResponse } from "msw";
 import { server } from "@/mocks/server";
@@ -76,6 +76,15 @@ beforeEach(() => {
   mockWidgets.renderAgreement.mockResolvedValue({});
   mockWidgets.requestPayment.mockResolvedValue(undefined);
   delete process.env.NEXT_PUBLIC_TOSS_CLIENT_KEY;
+});
+
+// 페이지는 언마운트 시 선점 해제를 100ms 뒤로 미룬다. 자동 정리에 맡기면 그 타이머가 다음 테스트 안에서
+// 실행돼(beforeEach 가 이동 표시를 지운 뒤라) 다음 테스트의 해제 기록에 잡힌다 — 여기서 언마운트하고 끝까지 기다린다.
+afterEach(async () => {
+  // 늦게 도착하는 해제 요청을 받아 준다(핸들러가 이미 초기화됐으면 MSW 가 unhandled 오류를 찍는다).
+  server.use(http.delete(`${BASE_URL}/events/E1/holds`, () => new HttpResponse(null, { status: 204 })));
+  cleanup();
+  await act(() => new Promise((r) => setTimeout(r, 150)));
 });
 
 afterAll(() => {
