@@ -94,10 +94,11 @@ export default function SeatmapRegisterBar({
         return;
       }
       setCancelPreview(null);
-      const ax = err as AxiosError<{ message?: string }>;
+      // 좌석맵 컨트롤러 오류는 {message}, 일괄 취소 환불 실패(공통 핸들러)는 ProblemDetail {detail}.
+      const ax = err as AxiosError<{ message?: string; detail?: string }>;
       const detail =
         ax.response?.status != null
-          ? `(${ax.response.status}) ${ax.response.data?.message ?? ax.message}`
+          ? `(${ax.response.status}) ${ax.response.data?.message ?? ax.response.data?.detail ?? ax.message}`
           : ax.message;
       setStatus({ kind: "error", message: `저장 실패 — ${detail}` });
     }

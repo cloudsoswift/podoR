@@ -15,17 +15,23 @@ import cloudsoswift.podoR.domain.ticketing.cancel.CancellationNotAllowedExceptio
 import cloudsoswift.podoR.domain.ticketing.cancel.CancellationService;
 import cloudsoswift.podoR.domain.ticketing.cancel.DefaultRefundPolicy;
 import cloudsoswift.podoR.domain.ticketing.cancel.RefundProperties;
+import cloudsoswift.podoR.domain.ticketing.dto.PreparedOrderResponse;
 import cloudsoswift.podoR.domain.ticketing.dto.SeatQuotaResponse;
 import cloudsoswift.podoR.domain.ticketing.entity.Payment;
 import cloudsoswift.podoR.domain.ticketing.entity.TicketingItem;
 import cloudsoswift.podoR.domain.ticketing.entity.TicketingOrder;
 import cloudsoswift.podoR.domain.ticketing.hold.SeatHoldService;
+import cloudsoswift.podoR.domain.ticketing.payment.MockPaymentGateway;
+import cloudsoswift.podoR.domain.ticketing.payment.PaymentProperties;
 import cloudsoswift.podoR.domain.ticketing.repository.PaymentRepository;
 import cloudsoswift.podoR.domain.ticketing.repository.TicketingItemRepository;
 import cloudsoswift.podoR.domain.ticketing.repository.TicketingOrderRepository;
+import cloudsoswift.podoR.domain.user.entity.User;
 import cloudsoswift.podoR.domain.user.repository.UserRepository;
+import cloudsoswift.podoR.domain.venue.entity.Venue;
 import org.junit.jupiter.api.Test;
 import org.junit.jupiter.api.extension.ExtendWith;
+import org.mockito.ArgumentCaptor;
 import org.mockito.InjectMocks;
 import org.mockito.Mock;
 import org.mockito.Spy;
@@ -57,8 +63,11 @@ class TicketingOrderServiceTest {
     @Mock SeatVersionGenerator seatVersionGenerator;
     @Mock SeatViewSnapshotCache snapshotCache;
     @Mock WaitingQueueService waitingQueue;
+    MockPaymentGateway gateway = new MockPaymentGateway();
     @Spy CancellationService cancellationService = new CancellationService(
-            new DefaultRefundPolicy(new RefundProperties(Duration.ofMinutes(30))));
+            new DefaultRefundPolicy(new RefundProperties(Duration.ofMinutes(30))), gateway);
+
+    @Spy PaymentProperties paymentProperties = new PaymentProperties("mock", Duration.ofMinutes(15), null);
 
     @InjectMocks TicketingOrderService service;
 
@@ -71,6 +80,7 @@ class TicketingOrderServiceTest {
         lenient().when(e.getSeq()).thenReturn(1L);
         lenient().when(e.getSeriesId()).thenReturn(SERIES);
         lenient().when(e.getEventId()).thenReturn(EVENT_ID);
+        lenient().when(e.getTitle()).thenReturn("공연");
         lenient().when(e.getEventDate()).thenReturn(LocalDateTime.now().plusDays(7));
         return e;
     }
@@ -191,62 +201,225 @@ class TicketingOrderServiceTest {
     }
 
     @Test
-    void confirmOrder_성공시_좌석SOLD전이_release_캐시evict_그리고_대기열_슬롯반납() {
-        Event event = mockEvent();
-        when(eventRepository.findByEventIdAndDeletedDateIsNull(EVENT_ID)).thenReturn(Optional.of(event));
+    void 확정_후처리는_선점해제_캐시evict_그리고_대기열_슬롯반납() {
         List<Long> seats = List.of(1L, 2L);
-        when(seatHoldService.ownsAll(USER, seats)).thenReturn(true);
-        stubSeries(4);
-        when(ticketingItemRepository.countPaidSeatsInSeries(USER, SERIES)).thenReturn(0L);
-        EventSeat s1 = mockSeat(1L, event, SeatStatus.AVAILABLE, 10000);
-        EventSeat s2 = mockSeat(2L, event, SeatStatus.AVAILABLE, 20000);
-        when(eventSeatRepository.findAllById(seats)).thenReturn(List.of(s1, s2));
-        when(seatVersionGenerator.next(1L)).thenReturn(5L);
-        when(eventSeatRepository.updateStatusIfCurrent(seats, 1L,
-                SeatStatus.AVAILABLE, SeatStatus.SOLD, 5L)).thenReturn(2); // affected == size
-        when(userRepository.findById(USER)).thenReturn(Optional.of(mock(cloudsoswift.podoR.domain.user.entity.User.class)));
 
-        service.confirmOrder(EVENT_ID, USER, seats, "MOCK");
+        service.finishConfirmed(EVENT_ID, USER, SERIES, seats);
 
-        verify(ticketingOrderRepository).save(any());
-        verify(paymentRepository).save(any());
         verify(seatHoldService).release(USER, SERIES, seats);
         verify(snapshotCache).evict(EVENT_ID);
         // 볼일이 끝났으니 자리를 즉시 비운다 — TTL 만큼 붙들고 있으면 순환이 느려진다
         verify(waitingQueue).leave(EVENT_ID, USER);
     }
 
-    @Test
-    void confirmOrder_좌석이_이미판매되면_409_그리고_저장_evict_미발생() {
-        Event event = mockEvent();
+    // ---- 준비(prepare) ----
+
+    private void stubPrepare(Event event, List<Long> seats) {
         when(eventRepository.findByEventIdAndDeletedDateIsNull(EVENT_ID)).thenReturn(Optional.of(event));
-        List<Long> seats = List.of(1L);
         when(seatHoldService.ownsAll(USER, seats)).thenReturn(true);
         stubSeries(4);
         when(ticketingItemRepository.countPaidSeatsInSeries(USER, SERIES)).thenReturn(0L);
-        EventSeat s1 = mockSeat(1L, event, SeatStatus.AVAILABLE, 10000);
-        when(eventSeatRepository.findAllById(seats)).thenReturn(List.of(s1));
-        when(seatVersionGenerator.next(1L)).thenReturn(5L);
-        when(eventSeatRepository.updateStatusIfCurrent(seats, 1L,
-                SeatStatus.AVAILABLE, SeatStatus.SOLD, 5L)).thenReturn(0); // affected != size
-
-        assertThatThrownBy(() -> service.confirmOrder(EVENT_ID, USER, seats, "MOCK"))
-                .isInstanceOf(ResponseStatusException.class);
-        verify(ticketingOrderRepository, never()).save(any());
-        verify(snapshotCache, never()).evict(anyString());
-        verify(waitingQueue, never()).leave(anyString(), anyLong()); // 실패했으면 자리를 유지한다
     }
 
     @Test
-    void confirmOrder_선점만료면_409() {
+    void 준비는_PENDING_주문과_READY_결제를_만들고_금액은_좌석가격합() {
         Event event = mockEvent();
-        when(eventRepository.findByEventIdAndDeletedDateIsNull(EVENT_ID)).thenReturn(Optional.of(event));
+        List<Long> seats = List.of(1L, 2L);
+        stubPrepare(event, seats);
+        EventSeat s1 = mockSeat(1L, event, SeatStatus.AVAILABLE, 10000);
+        EventSeat s2 = mockSeat(2L, event, SeatStatus.AVAILABLE, 20000);
+        when(eventSeatRepository.findAllById(seats)).thenReturn(List.of(s1, s2));
+        when(userRepository.findById(USER)).thenReturn(Optional.of(mock(User.class)));
+        when(ticketingOrderRepository.findPendingByUserAndEvent(USER, 1L)).thenReturn(List.of());
+
+        PreparedOrderResponse r = service.prepareOrder(EVENT_ID, USER, seats);
+
+        ArgumentCaptor<TicketingOrder> oc = ArgumentCaptor.forClass(TicketingOrder.class);
+        verify(ticketingOrderRepository).save(oc.capture());
+        TicketingOrder saved = oc.getValue();
+        assertThat(saved.getStatus()).isEqualTo(TicketingOrder.STATUS_PENDING);
+        assertThat(saved.getTotalPrice()).isEqualTo(30000);
+        ArgumentCaptor<Payment> pc = ArgumentCaptor.forClass(Payment.class);
+        verify(paymentRepository).save(pc.capture());
+        assertThat(pc.getValue().getStatus()).isEqualTo("READY");
+        assertThat(pc.getValue().getAmount()).isEqualTo(30000L);
+        assertThat(r.orderNumber()).isEqualTo(saved.getOrderNumber());
+        assertThat(r.amount()).isEqualTo(30000);
+        assertThat(r.orderName()).isEqualTo("공연 (2석)");
+        verify(eventSeatRepository, never()).updateStatusIfCurrent(anyList(), anyLong(), any(), any(), anyLong());
+    }
+
+    @Test
+    void 준비는_선점을_대기만료시간으로_연장한다() {
+        Event event = mockEvent();
         List<Long> seats = List.of(1L);
+        stubPrepare(event, seats);
+        EventSeat s1 = mockSeat(1L, event, SeatStatus.AVAILABLE, 10000);
+        when(eventSeatRepository.findAllById(seats)).thenReturn(List.of(s1));
+        when(userRepository.findById(USER)).thenReturn(Optional.of(mock(User.class)));
+        when(ticketingOrderRepository.findPendingByUserAndEvent(USER, 1L)).thenReturn(List.of());
+
+        service.prepareOrder(EVENT_ID, USER, seats);
+
+        verify(seatHoldService).extend(USER, SERIES, seats, Duration.ofMinutes(15));
+    }
+
+    private TicketingOrder pendingOrder(Event event, EventSeat... seats) {
+        User owner = mock(User.class);
+        return TicketingOrder.pending(event, owner, "OLD-1", List.of(seats));
+    }
+
+    @Test
+    void 같은_좌석으로_다시_준비하면_기존_주문을_돌려준다() {
+        Event event = mockEvent();
+        List<Long> seats = List.of(2L, 1L);
+        stubPrepare(event, seats);
+        EventSeat s1 = mockSeat(1L, event, SeatStatus.AVAILABLE, 10000);
+        EventSeat s2 = mockSeat(2L, event, SeatStatus.AVAILABLE, 20000);
+        when(eventSeatRepository.findAllById(seats)).thenReturn(List.of(s2, s1));
+        TicketingOrder existing = pendingOrder(event, s1, s2);
+        LocalDateTime staleOrderedAt = LocalDateTime.now().minusMinutes(14);
+        ReflectionTestUtils.setField(existing, "orderedAt", staleOrderedAt);
+        when(ticketingOrderRepository.findPendingByUserAndEvent(USER, 1L)).thenReturn(List.of(existing));
+
+        PreparedOrderResponse r = service.prepareOrder(EVENT_ID, USER, seats);
+
+        assertThat(r.orderNumber()).isEqualTo("OLD-1");
+        // 선점을 다시 15분 연장하므로 방치 만료 시계도 지금부터 다시 센다(14분에 새로고침해도 1분 뒤 만료되지 않게)
+        assertThat(existing.getOrderedAt()).isAfter(staleOrderedAt.plusMinutes(13));
+        assertThat(r.amount()).isEqualTo(30000);
+        assertThat(existing.getStatus()).isEqualTo(TicketingOrder.STATUS_PENDING);
+        verify(ticketingOrderRepository, never()).save(any());
+        verify(paymentRepository, never()).save(any());
+        verify(seatHoldService).extend(USER, SERIES, seats, Duration.ofMinutes(15));
+    }
+
+    @Test
+    void 다른_좌석이면_기존을_REPLACED_로_닫고_새로_만든다() {
+        Event event = mockEvent();
+        List<Long> seats = List.of(3L);
+        stubPrepare(event, seats);
+        EventSeat s1 = mockSeat(1L, event, SeatStatus.AVAILABLE, 10000);
+        EventSeat s3 = mockSeat(3L, event, SeatStatus.AVAILABLE, 5000);
+        when(eventSeatRepository.findAllById(seats)).thenReturn(List.of(s3));
+        when(userRepository.findById(USER)).thenReturn(Optional.of(mock(User.class)));
+        TicketingOrder existing = pendingOrder(event, s1);
+        Payment oldPayment = Payment.ready(existing, 10000L);
+        ReflectionTestUtils.setField(existing, "payment", oldPayment);
+        when(ticketingOrderRepository.findPendingByUserAndEvent(USER, 1L)).thenReturn(List.of(existing));
+
+        PreparedOrderResponse r = service.prepareOrder(EVENT_ID, USER, seats);
+
+        assertThat(existing.getStatus()).isEqualTo(TicketingOrder.STATUS_FAILED);
+        assertThat(oldPayment.getStatus()).isEqualTo("FAILED");
+        assertThat(oldPayment.getFailCode()).isEqualTo("REPLACED");
+        assertThat(oldPayment.getFailMessage()).isEqualTo("다른 좌석으로 다시 주문");
+        assertThat(r.orderNumber()).isNotEqualTo("OLD-1");
+        assertThat(r.amount()).isEqualTo(5000);
+        verify(ticketingOrderRepository).save(any());
+    }
+
+    @Test
+    void PENDING_이_두개_있어도_준비는_500_없이_하나만_남긴다() {
+        Event event = mockEvent();
+        List<Long> seats = List.of(1L);
+        stubPrepare(event, seats);
+        EventSeat s1 = mockSeat(1L, event, SeatStatus.AVAILABLE, 10000);
+        when(eventSeatRepository.findAllById(seats)).thenReturn(List.of(s1));
+        User owner = mock(User.class);
+        TicketingOrder newest = TicketingOrder.pending(event, owner, "NEW-1", List.of(s1));
+        TicketingOrder older = TicketingOrder.pending(event, owner, "OLD-1", List.of(s1));
+        Payment olderPayment = Payment.ready(older, 10000L);
+        ReflectionTestUtils.setField(older, "payment", olderPayment);
+        when(ticketingOrderRepository.findPendingByUserAndEvent(USER, 1L)).thenReturn(List.of(newest, older));
+
+        PreparedOrderResponse r = service.prepareOrder(EVENT_ID, USER, seats);
+
+        assertThat(r.orderNumber()).isEqualTo("NEW-1");
+        assertThat(newest.getStatus()).isEqualTo(TicketingOrder.STATUS_PENDING);
+        assertThat(older.getStatus()).isEqualTo(TicketingOrder.STATUS_FAILED);
+        // 같은 좌석의 여분이므로 "다른 좌석으로 다시 주문"(REPLACED)이 아니다
+        assertThat(olderPayment.getFailCode()).isEqualTo("DUPLICATE");
+        assertThat(olderPayment.getFailMessage()).isEqualTo("같은 좌석의 중복 주문");
+        verify(ticketingOrderRepository, never()).save(any());
+    }
+
+    @Test
+    void 준비_중_이미_팔린_좌석이_있으면_409_이고_주문을_만들지_않는다() {
+        Event event = mockEvent();
+        List<Long> seats = List.of(1L, 2L);
+        stubPrepare(event, seats);
+        EventSeat s1 = mockSeat(1L, event, SeatStatus.AVAILABLE, 10000);
+        EventSeat s2 = mockSeat(2L, event, SeatStatus.SOLD, 20000);
+        when(eventSeatRepository.findAllById(seats)).thenReturn(List.of(s1, s2));
+
+        assertThatThrownBy(() -> service.prepareOrder(EVENT_ID, USER, seats))
+                .isInstanceOf(ResponseStatusException.class).hasMessageContaining("409");
+        verify(ticketingOrderRepository, never()).save(any());
+        verify(paymentRepository, never()).save(any());
+        verify(seatHoldService, never()).extend(anyLong(), anyString(), anyList(), any());
+    }
+
+    @Test
+    void 준비의_한도_계산은_선점_수를_더하지_않는다() {
+        // 준비하는 좌석은 이미 내가 선점한 좌석이라, held 를 더하면 같은 좌석을 두 번 세어 한도에 걸린다.
+        Event event = mockEvent();
+        List<Long> seats = List.of(1L, 2L, 3L, 4L);
+        stubPrepare(event, seats);
+        lenient().when(seatHoldService.heldCountInSeries(USER, SERIES)).thenReturn(4);
+        List<EventSeat> es = List.of(
+                mockSeat(1L, event, SeatStatus.AVAILABLE, 1000), mockSeat(2L, event, SeatStatus.AVAILABLE, 1000),
+                mockSeat(3L, event, SeatStatus.AVAILABLE, 1000), mockSeat(4L, event, SeatStatus.AVAILABLE, 1000));
+        when(eventSeatRepository.findAllById(seats)).thenReturn(es);
+        when(userRepository.findById(USER)).thenReturn(Optional.of(mock(User.class)));
+        when(ticketingOrderRepository.findPendingByUserAndEvent(USER, 1L)).thenReturn(List.of());
+
+        PreparedOrderResponse r = service.prepareOrder(EVENT_ID, USER, seats);
+
+        assertThat(r.amount()).isEqualTo(4000);
+        verify(seatHoldService, never()).heldCountInSeries(anyLong(), anyString());
+    }
+
+    @Test
+    void 선점이_없으면_409() {
+        Event event = mockEvent();
+        List<Long> seats = List.of(1L);
+        when(eventRepository.findByEventIdAndDeletedDateIsNull(EVENT_ID)).thenReturn(Optional.of(event));
         when(seatHoldService.ownsAll(USER, seats)).thenReturn(false);
 
-        assertThatThrownBy(() -> service.confirmOrder(EVENT_ID, USER, seats, "MOCK"))
-                .isInstanceOf(ResponseStatusException.class);
-        verify(eventSeatRepository, never()).updateStatusIfCurrent(anyList(), anyLong(), any(), any(), anyLong());
+        assertThatThrownBy(() -> service.prepareOrder(EVENT_ID, USER, seats))
+                .isInstanceOf(ResponseStatusException.class).hasMessageContaining("409");
+        verify(ticketingOrderRepository, never()).save(any());
+    }
+
+    @Test
+    void 준비_빈_좌석목록은_400() {
+        assertThatThrownBy(() -> service.prepareOrder(EVENT_ID, USER, List.of()))
+                .isInstanceOf(ResponseStatusException.class).hasMessageContaining("400");
+    }
+
+    @Test
+    void 준비_한도초과면_409() {
+        Event event = mockEvent();
+        List<Long> seats = List.of(1L, 2L);
+        when(eventRepository.findByEventIdAndDeletedDateIsNull(EVENT_ID)).thenReturn(Optional.of(event));
+        when(seatHoldService.ownsAll(USER, seats)).thenReturn(true);
+        stubSeries(4);
+        when(ticketingItemRepository.countPaidSeatsInSeries(USER, SERIES)).thenReturn(3L);
+
+        assertThatThrownBy(() -> service.prepareOrder(EVENT_ID, USER, seats))
+                .isInstanceOf(ResponseStatusException.class).hasMessageContaining("최대");
+        verify(ticketingOrderRepository, never()).save(any());
+    }
+
+    @Test
+    void getMyOrder_PENDING_주문은_404() {
+        Event event = mockEvent();
+        TicketingOrder order = paidOrder(event, paidItem(11L, mockSeat(1L, event, SeatStatus.SOLD, 10000), 10000));
+        ReflectionTestUtils.setField(order, "status", TicketingOrder.STATUS_PENDING);
+
+        assertThatThrownBy(() -> service.getMyOrder(USER, "O1"))
+                .isInstanceOf(ResponseStatusException.class).hasMessageContaining("404");
     }
 
     // ---- 부분 취소 ----
@@ -259,7 +432,7 @@ class TicketingOrderServiceTest {
     }
 
     private TicketingOrder paidOrder(Event event, TicketingItem... items) {
-        cloudsoswift.podoR.domain.user.entity.User owner = mock(cloudsoswift.podoR.domain.user.entity.User.class);
+        User owner = mock(User.class);
         lenient().when(owner.getSeq()).thenReturn(USER);
         int total = 0;
         for (TicketingItem i : items) total += i.getPrice();
@@ -332,6 +505,66 @@ class TicketingOrderServiceTest {
         verify(eventSeatRepository).updateStatusIfCurrent(List.of(1L), 1L, SeatStatus.SOLD, SeatStatus.AVAILABLE, 7L);
         assertThat(order.getStatus()).isEqualTo("CANCELLED");
     }
+    /** 토스 결제(paymentKey 있음) 주문 하나: 좌석 1석 10000원. */
+    private TicketingOrder tossPaidOrder() {
+        Event event = mockEvent();
+        TicketingOrder order = paidOrder(event, paidItem(11L, mockSeat(1L, event, SeatStatus.SOLD, 10000), 10000));
+        Payment payment = Payment.builder().ticketingOrder(order).amount(10000L).method("카드").build();
+        payment.complete("pk-1", "카드", LocalDateTime.now());
+        ReflectionTestUtils.setField(order, "payment", payment);
+        return order;
+    }
+
+    @Test
+    void 환불_후_캐시_삭제는_커밋_뒤에_하고_실패해도_취소는_성공한다() {
+        TicketingOrder order = tossPaidOrder();
+        when(seatVersionGenerator.next(1L)).thenReturn(7L);
+        doThrow(new RuntimeException("redis down")).when(snapshotCache).evict(anyString());
+        org.springframework.transaction.support.TransactionSynchronizationManager.initSynchronization();
+        try {
+            service.cancelItems(USER, "O1", List.of(11L));
+
+            // 커밋 전에는 캐시를 건드리지 않는다
+            verify(snapshotCache, never()).evict(anyString());
+            assertThat(gateway.cancelCalls()).hasSize(1);
+            // 커밋 후 콜백: 캐시 삭제가 실패해도 예외가 새지 않는다
+            org.springframework.transaction.support.TransactionSynchronizationManager.getSynchronizations()
+                    .forEach(org.springframework.transaction.support.TransactionSynchronization::afterCommit);
+        } finally {
+            org.springframework.transaction.support.TransactionSynchronizationManager.clearSynchronization();
+        }
+        verify(snapshotCache).evict(EVENT_ID);
+        assertThat(order.getStatus()).isEqualTo("CANCELLED");
+        assertThat(order.getItems()).allSatisfy(i -> assertThat(i.isActive()).isFalse());
+    }
+
+    @Test
+    void 좌석_버전_발급이_실패하면_환불하지_않는다() {
+        tossPaidOrder();
+        when(seatVersionGenerator.next(1L)).thenThrow(new RuntimeException("redis down"));
+
+        assertThatThrownBy(() -> service.cancelItems(USER, "O1", List.of(11L)))
+                .hasMessage("redis down");
+
+        assertThat(gateway.cancelCalls()).isEmpty();
+        verify(eventSeatRepository, never()).updateStatusIfCurrent(anyList(), anyLong(), any(), any(), anyLong());
+    }
+
+    @Test
+    void 좌석_되돌리기는_PG_환불보다_먼저() {
+        tossPaidOrder();
+        when(seatVersionGenerator.next(1L)).thenAnswer(inv -> {
+            assertThat(gateway.cancelCalls()).isEmpty();
+            return 7L;
+        });
+
+        service.cancelItems(USER, "O1", List.of(11L));
+
+        verify(eventSeatRepository).updateStatusIfCurrent(List.of(1L), 1L, SeatStatus.SOLD, SeatStatus.AVAILABLE, 7L);
+        assertThat(gateway.cancelCalls()).singleElement()
+                .satisfies(c -> assertThat(c.cancelAmount()).isEqualTo(10000L));
+    }
+
     @Test
     void 마감_후_취소는_거절하고_아무것도_바꾸지_않는다() {
         Event event = mockEvent();
@@ -350,7 +583,7 @@ class TicketingOrderServiceTest {
         Event event = mockEvent();
         LocalDateTime show = LocalDateTime.of(2026, 12, 1, 19, 0);
         when(event.getEventDate()).thenReturn(show);
-        when(event.getVenue()).thenReturn(cloudsoswift.podoR.domain.venue.entity.Venue.builder().name("v").address("a").build());
+        when(event.getVenue()).thenReturn(Venue.builder().name("v").address("a").build());
         paidOrder(event, paidItem(11L, mockSeat(1L, event, SeatStatus.SOLD, 10000), 10000));
 
         assertThat(service.getMyOrder(USER, "O1").getCancellableUntil()).isEqualTo(show.minusMinutes(30));

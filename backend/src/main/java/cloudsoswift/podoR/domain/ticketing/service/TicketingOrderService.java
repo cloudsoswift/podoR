@@ -10,7 +10,7 @@ import cloudsoswift.podoR.domain.event.repository.EventSeriesRepository;
 import cloudsoswift.podoR.domain.queue.WaitingQueueService;
 import cloudsoswift.podoR.domain.seatview.cache.SeatViewSnapshotCache;
 import cloudsoswift.podoR.domain.ticketing.dto.HoldResponse;
-import cloudsoswift.podoR.domain.ticketing.dto.OrderCreatedResponse;
+import cloudsoswift.podoR.domain.ticketing.dto.PreparedOrderResponse;
 import cloudsoswift.podoR.domain.ticketing.dto.SeatQuotaResponse;
 import cloudsoswift.podoR.domain.ticketing.dto.TicketingOrderDetailResponse;
 import cloudsoswift.podoR.domain.ticketing.dto.TicketingOrderSummaryResponse;
@@ -20,25 +20,32 @@ import cloudsoswift.podoR.domain.ticketing.entity.Payment;
 import cloudsoswift.podoR.domain.ticketing.entity.TicketingItem;
 import cloudsoswift.podoR.domain.ticketing.entity.TicketingOrder;
 import cloudsoswift.podoR.domain.ticketing.hold.SeatHoldService;
+import cloudsoswift.podoR.domain.ticketing.payment.PaymentProperties;
 import cloudsoswift.podoR.domain.ticketing.repository.PaymentRepository;
 import cloudsoswift.podoR.domain.ticketing.repository.TicketingItemRepository;
 import cloudsoswift.podoR.domain.ticketing.repository.TicketingOrderRepository;
 import cloudsoswift.podoR.domain.user.entity.User;
 import cloudsoswift.podoR.domain.user.repository.UserRepository;
 import lombok.RequiredArgsConstructor;
+import lombok.extern.slf4j.Slf4j;
 import org.springframework.http.HttpStatus;
 import org.springframework.stereotype.Service;
+import org.springframework.transaction.annotation.Propagation;
 import org.springframework.transaction.annotation.Transactional;
+import org.springframework.transaction.support.TransactionSynchronization;
+import org.springframework.transaction.support.TransactionSynchronizationManager;
 import org.springframework.web.server.ResponseStatusException;
 
 import java.time.LocalDateTime;
 import java.time.format.DateTimeFormatter;
 import java.util.ArrayList;
 import java.util.HashMap;
+import java.util.HashSet;
 import java.util.LinkedHashSet;
 import java.util.List;
 import java.util.Map;
 import java.util.Objects;
+import java.util.Set;
 import java.util.UUID;
 
 /**
@@ -46,6 +53,7 @@ import java.util.UUID;
  */
 @Service
 @Transactional(readOnly = true)
+@Slf4j
 @RequiredArgsConstructor
 public class TicketingOrderService {
 
@@ -61,8 +69,12 @@ public class TicketingOrderService {
     private final SeatViewSnapshotCache snapshotCache;
     private final WaitingQueueService waitingQueue;
     private final CancellationService cancellationService;
+    private final PaymentProperties paymentProperties;
 
     private static final int DEFAULT_MAX_SEATS_PER_PERSON = 4;
+    private static final int MAX_ORDER_NAME_LENGTH = 100;
+    private static final List<String> VISIBLE_STATUSES = List.of(
+            TicketingOrder.STATUS_PAID, TicketingOrder.STATUS_PARTIALLY_CANCELLED, TicketingOrder.STATUS_CANCELLED);
 
     public enum DateBasis { BOOKED, WATCHED }
 
@@ -78,6 +90,7 @@ public class TicketingOrderService {
     public TicketingOrderDetailResponse getMyOrder(Long userSeq, String orderNumber) {
         TicketingOrder order = ticketingOrderRepository.findDetailByOrderNumber(orderNumber)
                 .filter(o -> o.getUser().getSeq().equals(userSeq))
+                .filter(o -> VISIBLE_STATUSES.contains(o.getStatus())) // 결제 전·실패·만료 주문은 없는 것으로 본다
                 .orElseThrow(() -> new ResponseStatusException(HttpStatus.NOT_FOUND, "Order not found"));
         return new TicketingOrderDetailResponse(order, cancellationService.userCancelDeadline(order));
     }
@@ -130,53 +143,86 @@ public class TicketingOrderService {
         return new SeatQuotaResponse(paid + held, max);
     }
 
-    /** 결제 확정: hold 재검증 → 좌석 SOLD + 주문/결제 생성. */
+    /**
+     * 결제 준비: 선점을 재검증하고 PENDING 주문 + READY 결제를 만든다(좌석은 아직 팔지 않는다).
+     * 같은 사용자·회차에 PENDING 이 있으면 좌석 집합이 같을 때 그대로 돌려주고(만료 시계는 갱신),
+     * 다르면 기존 주문을 FAILED(REPLACED)로 닫고 새로 만든다. 같은 좌석의 여분(동시 준비)은 FAILED(DUPLICATE).
+     * 선점은 PENDING TTL 로 연장한다.
+     */
     @Transactional
-    public OrderCreatedResponse confirmOrder(String eventId, Long userSeq, List<Long> seatSeqs, String method) {
+    public PreparedOrderResponse prepareOrder(String eventId, Long userSeq, List<Long> seatSeqs) {
         if (seatSeqs == null || seatSeqs.isEmpty()) {
             throw new ResponseStatusException(HttpStatus.BAD_REQUEST, "no seats");
         }
         Event event = findEvent(eventId);
+        String seriesId = event.getSeriesId();
         if (!seatHoldService.ownsAll(userSeq, seatSeqs)) {
             throw new ResponseStatusException(HttpStatus.CONFLICT, "선점이 만료되었거나 유효하지 않습니다.");
         }
-        enforceLimit(userSeq, event.getSeriesId(), seatSeqs.size(), false);
+        enforceLimit(userSeq, seriesId, seatSeqs.size(), false);
 
         List<EventSeat> seats = eventSeatRepository.findAllById(seatSeqs);
-        if (seats.size() != seatSeqs.size()) {
+        if (seats.size() != seatSeqs.size()
+                || seats.stream().anyMatch(s -> s.getStatus() != SeatStatus.AVAILABLE)) {
             throw new ResponseStatusException(HttpStatus.CONFLICT, "좌석 정보가 유효하지 않습니다.");
         }
-        int total = seats.stream().mapToInt(EventSeat::getPrice).sum();
 
-        long version = seatVersionGenerator.next(event.getSeq());
-        int affected = eventSeatRepository.updateStatusIfCurrent(
-                seatSeqs, event.getSeq(), SeatStatus.AVAILABLE, SeatStatus.SOLD, version);
-        if (affected != seatSeqs.size()) {
-            throw new ResponseStatusException(HttpStatus.CONFLICT, "좌석이 이미 판매되었습니다.");
+        // 동시 준비(여러 탭)로 PENDING 이 둘 이상일 수 있다. 같은 좌석 집합의 최신 1건만 살리고 나머지는 닫는다.
+        Set<Long> requested = new HashSet<>(seatSeqs);
+        List<TicketingOrder> pendings = ticketingOrderRepository.findPendingByUserAndEvent(userSeq, event.getSeq());
+        TicketingOrder order = pendings.stream()
+                .filter(p -> new HashSet<>(p.eventSeatSeqs()).equals(requested))
+                .findFirst().orElse(null);
+        for (TicketingOrder p : pendings) {
+            if (p == order) continue;
+            if (new HashSet<>(p.eventSeatSeqs()).equals(requested)) {
+                closeReplaced(p, "DUPLICATE", "같은 좌석의 중복 주문");
+            } else {
+                closeReplaced(p, "REPLACED", "다른 좌석으로 다시 주문");
+            }
+        }
+        if (order != null) {
+            // 재사용: 선점을 아래에서 다시 연장하므로 방치 만료 시계도 함께 되돌린다(안 그러면 14분에 새로고침한 주문이 1분 뒤 만료).
+            order.renewPending(LocalDateTime.now());
+        } else {
+            User user = userRepository.findById(userSeq)
+                    .orElseThrow(() -> new ResponseStatusException(HttpStatus.UNAUTHORIZED, "user not found"));
+            order = TicketingOrder.pending(event, user, generateOrderNumber(), seats);
+            ticketingOrderRepository.save(order);
+            paymentRepository.save(Payment.ready(order, order.getTotalPrice()));
         }
 
-        User user = userRepository.findById(userSeq)
-                .orElseThrow(() -> new ResponseStatusException(HttpStatus.UNAUTHORIZED, "user not found"));
-        TicketingOrder order = TicketingOrder.builder()
-                .event(event).user(user)
-                .orderNumber(generateOrderNumber())
-                .totalPrice(total)
-                .status("PAID")
-                .build();
-        for (EventSeat es : seats) {
-            order.addItem(TicketingItem.of(es)); // 예매 시점 좌석 정보를 항목에 복사
-        }
-        ticketingOrderRepository.save(order);
-        paymentRepository.save(Payment.builder()
-                .ticketingOrder(order).method(method != null ? method : "MOCK").amount((long) total).build());
+        seatHoldService.extend(userSeq, seriesId, seatSeqs, paymentProperties.pendingTtl());
+        return new PreparedOrderResponse(order.getOrderNumber(), order.getTotalPrice(),
+                orderName(event, seatSeqs.size()));
+    }
 
-        seatHoldService.release(userSeq, event.getSeriesId(), seatSeqs);
+    private void closeReplaced(TicketingOrder old, String code, String message) {
+        old.markFailed();
+        Payment payment = old.getPayment();
+        if (payment == null && old.getSeq() != null) {
+            payment = paymentRepository.findByTicketingOrder_Seq(old.getSeq()).orElse(null);
+        }
+        if (payment != null) payment.fail(code, message);
+    }
+
+    private static String orderName(Event event, int seatCount) {
+        String name = event.getTitle() + " (" + seatCount + "석)";
+        return name.length() > MAX_ORDER_NAME_LENGTH ? name.substring(0, MAX_ORDER_NAME_LENGTH) : name;
+    }
+
+    /**
+     * 결제 확정 후처리(커밋 뒤에 호출): 선점 해제, 좌석맵 캐시 비우기, 대기열 슬롯 반납.
+     * Redis 만 건드리므로 DB 트랜잭션에 참여하지 않는다.
+     */
+    @Transactional(propagation = Propagation.NOT_SUPPORTED)
+    public void finishConfirmed(String eventId, Long userSeq, String seriesId, List<Long> seatSeqs) {
+        seatHoldService.release(userSeq, seriesId, seatSeqs);
         snapshotCache.evict(eventId);
         // 주문이 끝났으면 대기열 슬롯을 즉시 반납한다. 입장권 TTL 이 남았다고 붙들고 있으면
         // 그만큼 뒷사람의 입장이 늦어진다. (추가 구매는 다시 줄을 서야 하지만,
         // 1인 한도가 수량을 통제하므로 한 번에 골라 담으면 된다.)
         waitingQueue.leave(eventId, userSeq);
-        return new OrderCreatedResponse(order.getOrderNumber());
     }
 
     /** 주문 전체 취소: 남은(취소되지 않은) 항목을 모두 취소한다. */
@@ -212,21 +258,47 @@ public class TicketingOrderService {
                 .orElseThrow(() -> new ResponseStatusException(HttpStatus.NOT_FOUND, "Order not found"));
     }
 
-    /** 관객 취소: 취소(정책·결제는 CancellationService) 후 회차 좌석을 되돌리고 좌석맵 캐시를 비운다. */
+    /**
+     * 관객 취소: 정책·DB 취소 → 회차 좌석 되돌리기 → PG 환불(CancellationService) → 커밋 후 좌석맵 캐시 비우기.
+     * PG 환불이 커밋 전 마지막 실패 가능 단계다. 그 뒤에 Redis 오류 등으로 롤백되면 환불만 되고 표는 살아 있게 된다.
+     */
     private void cancel(TicketingOrder order, List<TicketingItem> targets) {
         LocalDateTime now = LocalDateTime.now();
-        cancellationService.cancel(order, targets, CancelReason.USER, now);
         // 공연장 배치 변경으로 회차 좌석이 지워진 항목은 되돌릴 좌석이 없다.
         List<Long> seatSeqs = targets.stream()
                 .filter(i -> i.getEventSeat() != null)
                 .map(i -> i.getEventSeat().getSeq())
                 .toList();
-        if (!seatSeqs.isEmpty()) {
-            long version = seatVersionGenerator.next(order.getEvent().getSeq());
-            eventSeatRepository.updateStatusIfCurrent(seatSeqs, order.getEvent().getSeq(),
-                    SeatStatus.SOLD, SeatStatus.AVAILABLE, version);
+        cancellationService.cancel(order, targets, CancelReason.USER, now, () -> {
+            if (!seatSeqs.isEmpty()) {
+                long version = seatVersionGenerator.next(order.getEvent().getSeq());
+                eventSeatRepository.updateStatusIfCurrent(seatSeqs, order.getEvent().getSeq(),
+                        SeatStatus.SOLD, SeatStatus.AVAILABLE, version);
+            }
+        });
+        evictAfterCommit(order.getEvent().getEventId());
+    }
+
+    /** 취소는 이미 커밋(환불 포함)됐으므로 캐시 삭제 실패로 응답을 에러로 바꾸지 않는다. */
+    private void evictAfterCommit(String eventId) {
+        if (!TransactionSynchronizationManager.isSynchronizationActive()) {
+            evictQuietly(eventId);
+            return;
         }
-        snapshotCache.evict(order.getEvent().getEventId());
+        TransactionSynchronizationManager.registerSynchronization(new TransactionSynchronization() {
+            @Override
+            public void afterCommit() {
+                evictQuietly(eventId);
+            }
+        });
+    }
+
+    private void evictQuietly(String eventId) {
+        try {
+            snapshotCache.evict(eventId);
+        } catch (RuntimeException e) {
+            log.warn("취소 후 좌석맵 캐시 삭제 실패 eventId={}", eventId, e);
+        }
     }
 
     private void enforceLimit(Long userSeq, String seriesId, int requested, boolean includeHeld) {

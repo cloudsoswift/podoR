@@ -1,6 +1,7 @@
 package cloudsoswift.podoR.domain.ticketing.entity;
 
 import cloudsoswift.podoR.domain.event.entity.Event;
+import cloudsoswift.podoR.domain.event.entity.EventSeat;
 import cloudsoswift.podoR.domain.user.entity.User;
 import jakarta.persistence.*;
 import lombok.AccessLevel;
@@ -16,10 +17,12 @@ import java.util.ArrayList;
 import java.util.Collection;
 import java.util.LinkedHashSet;
 import java.util.List;
+import java.util.Objects;
 import java.util.function.ToIntFunction;
 
 @Entity
-@Table(name = "ticketing_order")
+@Table(name = "ticketing_order",
+        indexes = @Index(name = "idx_ticketing_order_status_ordered_at", columnList = "status, ordered_at"))
 @Getter
 @NoArgsConstructor(access = AccessLevel.PROTECTED)
 public class TicketingOrder {
@@ -46,7 +49,8 @@ public class TicketingOrder {
     @Column(nullable = false, length = 20)
     private String status;
 
-    @Column(name = "ordered_at", nullable = false, updatable = false)
+    // PENDING 동안은 "마지막 결제 준비 시각"(방치 만료 기준)이라 준비를 다시 하면 갱신된다. 확정 뒤에는 바뀌지 않는다.
+    @Column(name = "ordered_at", nullable = false)
     private LocalDateTime orderedAt;
 
     @Column(name = "cancelled_at")
@@ -84,6 +88,68 @@ public class TicketingOrder {
     public static final String STATUS_PAID = "PAID";
     public static final String STATUS_PARTIALLY_CANCELLED = "PARTIALLY_CANCELLED";
     public static final String STATUS_CANCELLED = "CANCELLED";
+    public static final String STATUS_PENDING = "PENDING";
+    public static final String STATUS_FAILED = "FAILED";
+    public static final String STATUS_EXPIRED = "EXPIRED";
+
+    /** 결제 승인 전 주문. 항목도 PENDING, 총액은 좌석가 합. */
+    public static TicketingOrder pending(Event event, User user, String orderNumber, List<EventSeat> seats) {
+        if (seats == null || seats.isEmpty()) {
+            throw new IllegalArgumentException("좌석 없는 주문은 만들 수 없습니다.");
+        }
+        int total = seats.stream().mapToInt(EventSeat::getPrice).sum();
+        TicketingOrder order = TicketingOrder.builder()
+                .event(event).user(user).orderNumber(orderNumber)
+                .totalPrice(total).status(STATUS_PENDING).build();
+        for (EventSeat es : seats) {
+            TicketingItem item = TicketingItem.of(es);
+            item.changeStatus(TicketingItem.STATUS_PENDING);
+            order.addItem(item);
+        }
+        order.orderedAt = LocalDateTime.now();
+        return order;
+    }
+
+    public boolean isPending() {
+        return STATUS_PENDING.equals(status);
+    }
+
+    /** 회차 좌석 seq. 공연장 배치 변경으로 회차 좌석 연결이 끊긴 항목은 빠진다. */
+    public List<Long> eventSeatSeqs() {
+        return items.stream()
+                .map(TicketingItem::getEventSeat)
+                .filter(Objects::nonNull)
+                .map(EventSeat::getSeq)
+                .toList();
+    }
+
+    /** 같은 좌석으로 결제를 다시 준비: 방치 만료 시계를 처음부터 다시 센다(선점 연장과 맞춘다). */
+    public void renewPending(LocalDateTime at) {
+        if (!isPending()) {
+            throw new IllegalStateException("PENDING 주문만 갱신할 수 있습니다. 현재: " + status);
+        }
+        this.orderedAt = at;
+    }
+
+    public void markPaid() {
+        transition(STATUS_PAID, TicketingItem.STATUS_PAID);
+    }
+
+    public void markFailed() {
+        transition(STATUS_FAILED, TicketingItem.STATUS_FAILED);
+    }
+
+    public void markExpired() {
+        transition(STATUS_EXPIRED, TicketingItem.STATUS_EXPIRED);
+    }
+
+    private void transition(String orderStatus, String itemStatus) {
+        if (!isPending()) {
+            throw new IllegalStateException("PENDING 주문만 상태를 바꿀 수 있습니다. 현재: " + status);
+        }
+        this.status = orderStatus;
+        items.forEach(i -> i.changeStatus(itemStatus));
+    }
 
     /** 취소되지 않은 항목. */
     public List<TicketingItem> activeItems() {

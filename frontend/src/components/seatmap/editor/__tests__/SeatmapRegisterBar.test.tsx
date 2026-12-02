@@ -122,3 +122,18 @@ test("확인하는 사이 취소 수가 바뀌면 새 수로 다시 확인받는
   expect(bodies[2].confirmedCancelSeatCount).toBe(4);
   expect(await screen.findByText(/저장 완료/)).toBeInTheDocument();
 });
+
+test("일괄 취소 환불이 실패하면(ProblemDetail) detail 사유를 보여 준다", async () => {
+  server.use(
+    http.post(`${BASE_URL}/venues/1/seatmap`, () =>
+      HttpResponse.json(
+        { status: 502, detail: "환불에 실패한 예매가 있습니다: O1", failures: [] },
+        { status: 502 },
+      ),
+    ),
+  );
+  const row = { ...newRow("r1", 3, { x: 100, y: 100 }), name: "A" };
+  render(<SeatmapRegisterBar venueSeq={1} sections={[section]} rowsBySection={{ s1: [row] }} />);
+  await userEvent.setup().click(screen.getByRole("button", { name: "저장" }));
+  expect(await screen.findByText("저장 실패 — (502) 환불에 실패한 예매가 있습니다: O1")).toBeInTheDocument();
+});

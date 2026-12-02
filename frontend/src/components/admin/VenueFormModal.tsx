@@ -60,6 +60,8 @@ export default function VenueFormModal({ open, initial, onSubmit, onCancel }: Ve
       });
     } catch {
       setError("저장에 실패했습니다.");
+    } finally {
+      // 성공해도 모달은 언마운트되지 않고 숨겨질 뿐이므로 항상 되돌린다(안 하면 다시 열 때 "저장 중..." 에 멈춤)
       setSubmitting(false);
     }
   };

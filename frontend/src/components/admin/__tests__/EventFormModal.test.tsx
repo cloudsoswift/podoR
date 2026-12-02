@@ -36,3 +36,29 @@ test("같은 origin 의 venue-picked 메시지만 폼에 반영된다", async ()
   expect(screen.queryByText("가짜홀")).not.toBeInTheDocument();
   expect(screen.getByText("올림픽홀")).toBeInTheDocument();
 });
+
+test("저장에 성공해 닫은 뒤 다시 열면 저장·취소 버튼이 활성화돼 있다", async () => {
+  const user = userEvent.setup();
+  const onSubmit = jest.fn().mockResolvedValue(undefined);
+  const editing = {
+    title: "공연",
+    content: null,
+    eventType: "CONCERT",
+    eventDate: "2026-12-24T19:00:00",
+    ticketingDate: "2026-12-01T10:00:00",
+    venueSeq: 1,
+    venueName: "올림픽홀",
+    maxSeatsPerPerson: 4,
+  } as unknown as Parameters<typeof EventFormModal>[0]["event"];
+  const props = { event: editing, onSubmit, onCancel: jest.fn() };
+  const { rerender } = render(<EventFormModal open {...props} />);
+
+  await user.click(screen.getByRole("button", { name: "저장" }));
+  expect(onSubmit).toHaveBeenCalledTimes(1);
+
+  rerender(<EventFormModal open={false} {...props} />);
+  rerender(<EventFormModal open {...props} />);
+
+  expect(screen.getByRole("button", { name: "저장" })).toBeEnabled();
+  expect(screen.getByRole("button", { name: "취소" })).toBeEnabled();
+});

@@ -2,6 +2,7 @@ package cloudsoswift.podoR.domain.ticketing.repository;
 
 import cloudsoswift.podoR.domain.ticketing.entity.TicketingItem;
 import org.springframework.data.jpa.repository.JpaRepository;
+import org.springframework.data.jpa.repository.Modifying;
 import org.springframework.data.jpa.repository.Query;
 import org.springframework.data.repository.query.Param;
 
@@ -33,4 +34,11 @@ public interface TicketingItemRepository extends JpaRepository<TicketingItem, Lo
            "JOIN FETCH ti.ticketingOrder o JOIN FETCH o.event LEFT JOIN FETCH o.payment " +
            "WHERE ti.eventSeat.seq IN :eventSeatSeqs")
     List<TicketingItem> findAllByEventSeatSeqIn(@Param("eventSeatSeqs") Collection<Long> eventSeatSeqs);
+
+    // 방치 만료: 주문이 orderStatus 인(그 사이 확정되지 않은) 항목만 from → to.
+    @Modifying(flushAutomatically = true, clearAutomatically = true)
+    @Query("UPDATE TicketingItem ti SET ti.status = :to WHERE ti.status = :from AND ti.ticketingOrder.seq IN " +
+           "(SELECT o.seq FROM TicketingOrder o WHERE o.seq IN :orderSeqs AND o.status = :orderStatus)")
+    int updateStatusByOrderSeqs(@Param("orderSeqs") Collection<Long> orderSeqs, @Param("orderStatus") String orderStatus,
+                                @Param("from") String from, @Param("to") String to);
 }

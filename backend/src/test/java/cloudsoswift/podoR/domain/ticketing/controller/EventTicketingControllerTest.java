@@ -1,9 +1,17 @@
 package cloudsoswift.podoR.domain.ticketing.controller;
 
+import cloudsoswift.podoR.config.QueuePassInterceptor;
 import cloudsoswift.podoR.config.SecurityConfig;
+import cloudsoswift.podoR.config.WebMvcConfig;
+import cloudsoswift.podoR.domain.ticketing.cancel.CancellationNotAllowedException;
 import cloudsoswift.podoR.domain.ticketing.dto.HoldResponse;
 import cloudsoswift.podoR.domain.ticketing.dto.OrderCreatedResponse;
+import cloudsoswift.podoR.domain.ticketing.dto.PreparedOrderResponse;
 import cloudsoswift.podoR.domain.ticketing.dto.SeatQuotaResponse;
+import cloudsoswift.podoR.domain.ticketing.entity.TicketingOrder;
+import cloudsoswift.podoR.domain.ticketing.payment.OrderConfirmFailedException;
+import cloudsoswift.podoR.domain.ticketing.payment.PaymentGatewayException;
+import cloudsoswift.podoR.domain.ticketing.service.PaymentConfirmService;
 import cloudsoswift.podoR.domain.ticketing.service.TicketingOrderService;
 import cloudsoswift.podoR.security.jwt.JwtAuthenticationFilter;
 import org.junit.jupiter.api.Test;
@@ -38,8 +46,8 @@ import static org.springframework.test.web.servlet.result.MockMvcResultMatchers.
         // (게이트 동작 자체는 QueuePassInterceptorTest 소관이다.)
         excludeFilters = @ComponentScan.Filter(type = FilterType.ASSIGNABLE_TYPE,
                 classes = {SecurityConfig.class, JwtAuthenticationFilter.class,
-                        cloudsoswift.podoR.config.WebMvcConfig.class,
-                        cloudsoswift.podoR.config.QueuePassInterceptor.class}),
+                        WebMvcConfig.class,
+                        QueuePassInterceptor.class}),
         excludeAutoConfiguration = {OAuth2ClientAutoConfiguration.class,
                 OAuth2ClientWebSecurityAutoConfiguration.class})
 @AutoConfigureMockMvc(addFilters = false)
@@ -47,6 +55,7 @@ class EventTicketingControllerTest {
 
     @Autowired MockMvc mvc;
     @MockitoBean TicketingOrderService service;
+    @MockitoBean PaymentConfirmService confirmService;
 
     static final Authentication AUTH = new UsernamePasswordAuthenticationToken(
             100L, "t", List.of(new SimpleGrantedAuthority("ROLE_USER")));
@@ -114,16 +123,18 @@ class EventTicketingControllerTest {
     }
 
     @Test
-    void createOrder_바디바인딩_200_orderNumber() throws Exception {
-        when(service.confirmOrder("EVT1", 100L, List.of(1L, 2L), "MOCK"))
-                .thenReturn(new OrderCreatedResponse("ORD-1"));
+    void POST_order_는_orderNumber_amount_orderName_을_돌려준다() throws Exception {
+        when(service.prepareOrder("EVT1", 100L, List.of(1L, 2L)))
+                .thenReturn(new PreparedOrderResponse("ORD-1", 30000, "공연 (2석)"));
 
         mvc.perform(post("/events/EVT1/order").principal(AUTH)
                         .contentType(MediaType.APPLICATION_JSON)
                         .content("{\"eventSeatSeqs\":[1,2],\"paymentMethod\":\"MOCK\"}"))
-                .andExpect(status().isOk())
-                .andExpect(jsonPath("$.orderNumber").value("ORD-1"));
-        verify(service).confirmOrder("EVT1", 100L, List.of(1L, 2L), "MOCK");
+                .andExpect(status().isCreated())
+                .andExpect(jsonPath("$.orderNumber").value("ORD-1"))
+                .andExpect(jsonPath("$.amount").value(30000))
+                .andExpect(jsonPath("$.orderName").value("공연 (2석)"));
+        verify(service).prepareOrder("EVT1", 100L, List.of(1L, 2L));
     }
 
     @Test
@@ -145,7 +156,7 @@ class EventTicketingControllerTest {
     @Test
     void 같은_주문을_동시에_취소해_낙관적락이_실패하면_409() throws Exception {
         doThrow(new org.springframework.orm.ObjectOptimisticLockingFailureException(
-                cloudsoswift.podoR.domain.ticketing.entity.TicketingOrder.class, 1L))
+                TicketingOrder.class, 1L))
                 .when(service).cancelItems(anyLong(), anyString(), anyList());
 
         mvc.perform(post("/events/EVT1/order/O1/cancel").principal(AUTH)
@@ -156,7 +167,7 @@ class EventTicketingControllerTest {
 
     @Test
     void 취소_마감이면_400과_사유() throws Exception {
-        doThrow(new cloudsoswift.podoR.domain.ticketing.cancel.CancellationNotAllowedException(
+        doThrow(new CancellationNotAllowedException(
                 "공연 시작 30분 전부터는 취소할 수 없습니다."))
                 .when(service).cancelItems(anyLong(), anyString(), anyList());
 
@@ -165,5 +176,66 @@ class EventTicketingControllerTest {
                         .content("{\"ticketingItemSeqs\":[11]}"))
                 .andExpect(status().isBadRequest())
                 .andExpect(jsonPath("$.detail").value("공연 시작 30분 전부터는 취소할 수 없습니다."));
+    }
+
+    @Test
+    void confirm_은_200() throws Exception {
+        when(confirmService.confirm("EVT1", 100L, "ORD-1", "pk-1", 30000L))
+                .thenReturn(new OrderCreatedResponse("ORD-1"));
+
+        mvc.perform(post("/events/EVT1/order/ORD-1/confirm").principal(AUTH)
+                        .contentType(MediaType.APPLICATION_JSON)
+                        .content("{\"paymentKey\":\"pk-1\",\"amount\":30000}"))
+                .andExpect(status().isOk())
+                .andExpect(jsonPath("$.orderNumber").value("ORD-1"));
+        verify(confirmService).confirm("EVT1", 100L, "ORD-1", "pk-1", 30000L);
+    }
+
+    @Test
+    void confirm_에_paymentKey_나_amount_가_없으면_400() throws Exception {
+        mvc.perform(post("/events/EVT1/order/ORD-1/confirm").principal(AUTH)
+                        .contentType(MediaType.APPLICATION_JSON)
+                        .content("{\"amount\":30000}"))
+                .andExpect(status().isBadRequest());
+        mvc.perform(post("/events/EVT1/order/ORD-1/confirm").principal(AUTH)
+                        .contentType(MediaType.APPLICATION_JSON)
+                        .content("{\"paymentKey\":\"pk-1\"}"))
+                .andExpect(status().isBadRequest());
+        verifyNoInteractions(confirmService);
+    }
+
+    @Test
+    void OrderConfirmFailedException_은_ProblemDetail_detail() throws Exception {
+        when(confirmService.confirm(anyString(), anyLong(), anyString(), anyString(), anyLong()))
+                .thenThrow(new OrderConfirmFailedException(
+                        HttpStatus.BAD_REQUEST, "AMOUNT_MISMATCH", "결제 금액이 주문 금액과 다릅니다."));
+
+        mvc.perform(post("/events/EVT1/order/ORD-1/confirm").principal(AUTH)
+                        .contentType(MediaType.APPLICATION_JSON)
+                        .content("{\"paymentKey\":\"pk-1\",\"amount\":1}"))
+                .andExpect(status().isBadRequest())
+                .andExpect(jsonPath("$.detail").value("결제 금액이 주문 금액과 다릅니다."));
+    }
+
+    @Test
+    void PaymentGatewayException_은_502_와_토스_메시지() throws Exception {
+        when(confirmService.confirm(anyString(), anyLong(), anyString(), anyString(), anyLong()))
+                .thenThrow(new PaymentGatewayException(
+                        "REJECT_CARD_PAYMENT", "한도초과"));
+
+        mvc.perform(post("/events/EVT1/order/ORD-1/confirm").principal(AUTH)
+                        .contentType(MediaType.APPLICATION_JSON)
+                        .content("{\"paymentKey\":\"pk-1\",\"amount\":30000}"))
+                .andExpect(status().isBadGateway())
+                .andExpect(jsonPath("$.detail").value("한도초과"));
+    }
+
+    @Test
+    void fail_은_204_와_코드_메시지_전달() throws Exception {
+        mvc.perform(post("/events/EVT1/order/ORD-1/fail").principal(AUTH)
+                        .contentType(MediaType.APPLICATION_JSON)
+                        .content("{\"code\":\"PAY_PROCESS_CANCELED\",\"message\":\"취소됨\"}"))
+                .andExpect(status().isNoContent());
+        verify(confirmService).fail("EVT1", 100L, "ORD-1", "PAY_PROCESS_CANCELED", "취소됨");
     }
 }
