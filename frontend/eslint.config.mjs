@@ -12,6 +12,8 @@ const eslintConfig = defineConfig([
     "out/**",
     "build/**",
     "next-env.d.ts",
+    // msw 가 생성하는 워커(`npx msw init` 으로 갱신) — 손대지 않는다.
+    "public/mockServiceWorker.js",
   ]),
 ]);
 
