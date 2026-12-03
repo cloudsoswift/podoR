@@ -18,9 +18,12 @@ RUN --mount=type=cache,target=/app/.next/cache npm run build
 FROM node:20-alpine AS run
 WORKDIR /app
 ENV NODE_ENV=production
-COPY --from=build /app/.next ./.next
+ENV PORT=3000
+# server.js 는 HOSTNAME 주소로 listen 한다. Docker 가 HOSTNAME 을 컨테이너 ID 로 채우므로 모든 인터페이스로 덮어쓴다.
+ENV HOSTNAME=0.0.0.0
+# output: "standalone" 결과만 복사한다(node_modules 전체·개발 의존성 제외). static·public 은 standalone 에 포함되지 않아 따로 복사.
+COPY --from=build /app/.next/standalone ./
+COPY --from=build /app/.next/static ./.next/static
 COPY --from=build /app/public ./public
-COPY --from=build /app/package*.json ./
-COPY --from=build /app/node_modules ./node_modules
 EXPOSE 3000
-CMD ["npm", "start"]
+CMD ["node", "server.js"]
