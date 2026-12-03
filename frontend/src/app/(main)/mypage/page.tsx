@@ -1,6 +1,6 @@
 "use client";
 
-import { useEffect, useMemo, useState } from "react";
+import { useEffect, useState } from "react";
 import Link from "next/link";
 import { DateBasis, TicketSummary, listMyTickets } from "@/lib/api/mytickets";
 import { EventItem, getEvent } from "@/lib/api/events";
@@ -47,10 +47,9 @@ export default function MyPage() {
     });
   }, []);
 
-  const years = useMemo(() => {
-    const y = now.getFullYear();
-    return [y, y - 1, y - 2];
-  }, [now]);
+  // 계산이 가벼워 메모하지 않는다(매 렌더 새로 만드는 now 를 의존성으로 두면 메모가 무의미했다).
+  const thisYear = now.getFullYear();
+  const years = [thisYear, thisYear - 1, thisYear - 2];
 
   return (
     <div className="space-y-10">

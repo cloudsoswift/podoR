@@ -76,3 +76,14 @@ jobs:
         run: npm run lint
       - name: Test
         run: npm test -- --ci
+
+      # next build 에서만 드러나는 오류(Suspense 누락, 서버/클라이언트 경계 등)를 배포 전에 잡는다.
+      # 증분 빌드 캐시(.next/cache): 소스가 바뀌면 새 키로 저장하되, restore-keys 로 직전 캐시를 받아 바뀐 부분만 다시 빌드한다.
+      - uses: actions/cache@v4
+        with:
+          path: frontend/.next/cache
+          key: nextjs-${{ runner.os }}-${{ hashFiles('frontend/package-lock.json') }}-${{ hashFiles('frontend/src/**', 'frontend/public/**', 'frontend/next.config.ts') }}
+          restore-keys: |
+            nextjs-${{ runner.os }}-${{ hashFiles('frontend/package-lock.json') }}-
+      - name: Build
+        run: npm run build

@@ -42,7 +42,6 @@ export default function EventFormModal({
   useEffect(() => {
     if (!open) return;
     // 모달 open/대상 변경 시 폼 필드 초기화(의도된 패턴): 수정이면 기존 값, 생성이면 빈 폼
-    /* eslint-disable react-hooks/set-state-in-effect */
     setTitle(event?.title ?? "");
     setContent(event?.content ?? "");
     setEventType(event?.eventType ?? "");
@@ -52,7 +51,6 @@ export default function EventFormModal({
     setVenueName(event?.venueName ?? "");
     setMaxSeatsPerPerson(event?.maxSeatsPerPerson ?? 4);
     setError(null);
-    /* eslint-enable react-hooks/set-state-in-effect */
   }, [open, event]);
 
   // 공연장 검색 새 창에서 선택 결과 수신

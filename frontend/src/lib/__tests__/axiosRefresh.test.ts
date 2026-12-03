@@ -48,17 +48,27 @@ test("동시에 401을 받아도 refresh는 한 번만 나가고, 대기하던 �
 });
 
 test("refresh가 실패하면 인증 상태를 비우고 원래 요청도 실패한다", async () => {
-  // jsdom 은 실제 페이지 이동을 지원하지 않으므로 "Not implemented: navigation" 경고가 찍힌다.
+  // 실패하면 로그인 페이지로 이동(window.location.href)하는데, jsdom 은 실제 페이지 이동을 지원하지 않아
+  // "Not implemented: navigation" 을 console.error 로 찍는다. 예상된 것이라 이 메시지만 걸러 CI 로그를 깨끗이 둔다.
   // 이동 주소 조립은 lib/redirect 의 loginRedirectUrl 테스트가 담당한다.
+  const originalError = console.error;
+  const errorSpy = jest.spyOn(console, "error").mockImplementation((...args: unknown[]) => {
+    if (String(args[0]).includes("Not implemented: navigation")) return;
+    originalError(...args);
+  });
   server.use(
     http.post(`${BASE_URL}/oauth2/token/refresh`, () => new HttpResponse(null, { status: 401 })),
     http.get(`${BASE_URL}/users/me`, () => new HttpResponse(null, { status: 401 })),
   );
 
-  await expect(apiClient.get("/users/me")).rejects.toMatchObject({
-    response: { status: 401 },
-  });
-  expect(useAuthStore.getState().accessToken).toBeNull();
+  try {
+    await expect(apiClient.get("/users/me")).rejects.toMatchObject({
+      response: { status: 401 },
+    });
+    expect(useAuthStore.getState().accessToken).toBeNull();
+  } finally {
+    errorSpy.mockRestore();
+  }
 });
 
 test("401이 아닌 오류는 재발급을 시도하지 않는다", async () => {
