@@ -5,7 +5,10 @@
 FROM eclipse-temurin:17-jdk AS build
 WORKDIR /app
 COPY . .
-RUN chmod +x gradlew && ./gradlew clean bootJar -x test --no-daemon
+# 코드가 바뀌면 위 COPY 부터 레이어 캐시가 깨지므로, Gradle 배포판·의존성(~/.gradle)은 캐시 마운트로 빌드 간에 보존한다.
+# 마운트 내용은 이미지에 들어가지 않는다. `docker builder prune` 을 하면 함께 지워져 다음 빌드는 처음부터 받는다.
+RUN --mount=type=cache,target=/root/.gradle \
+    chmod +x gradlew && ./gradlew clean bootJar -x test --no-daemon
 
 # ── run stage ────────────────────────────────────────────────────────
 FROM eclipse-temurin:17-jre
