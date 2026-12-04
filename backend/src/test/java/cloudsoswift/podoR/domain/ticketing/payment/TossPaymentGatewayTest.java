@@ -121,4 +121,25 @@ class TossPaymentGatewayTest {
                     assertThat(e.getMessage()).isEqualTo("잠시 후 다시 시도");
                 });
     }
+
+    @Test
+    void lookup_은_GET_으로_조회하고_status_를_돌려준다() {
+        server.expect(requestTo(BASE + "/v1/payments/pk"))
+                .andExpect(method(HttpMethod.GET))
+                .andRespond(withSuccess("{\"status\":\"DONE\",\"paymentKey\":\"pk\"}", MediaType.APPLICATION_JSON));
+
+        assertThat(gateway.lookup("pk")).isEqualTo(new PaymentLookup("DONE"));
+        server.verify();
+    }
+
+    @Test
+    void lookup_없는_결제면_NOT_FOUND_PAYMENT() {
+        server.expect(requestTo(BASE + "/v1/payments/pk"))
+                .andRespond(withStatus(HttpStatus.NOT_FOUND).contentType(MediaType.APPLICATION_JSON)
+                        .body("{\"code\":\"NOT_FOUND_PAYMENT\",\"message\":\"존재하지 않는 결제 정보 입니다.\"}"));
+
+        assertThatThrownBy(() -> gateway.lookup("pk"))
+                .isInstanceOfSatisfying(PaymentGatewayException.class,
+                        e -> assertThat(e.code()).isEqualTo("NOT_FOUND_PAYMENT"));
+    }
 }

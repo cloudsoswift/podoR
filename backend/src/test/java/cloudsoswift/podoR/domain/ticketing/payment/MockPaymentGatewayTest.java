@@ -58,4 +58,22 @@ class MockPaymentGatewayTest {
         gateway.cancel("pk-2", 10, "r", "k2");
         assertThat(gateway.cancelCalls()).hasSize(3);
     }
+
+    @Test
+    void lookup_기본은_DONE_이고_stub_과_실패주입을_따른다() {
+        assertThat(gateway.lookup("pk").status()).isEqualTo("DONE");
+
+        gateway.stubLookup("pk", "CANCELED");
+        gateway.failLookupFor("pk", "NOT_FOUND_PAYMENT", "x");
+        assertThatThrownBy(() -> gateway.lookup("pk"))
+                .isInstanceOfSatisfying(PaymentGatewayException.class,
+                        e -> assertThat(e.code()).isEqualTo("NOT_FOUND_PAYMENT"));
+        // 실패 주입은 1회뿐, 그다음은 stub 값
+        assertThat(gateway.lookup("pk").status()).isEqualTo("CANCELED");
+        assertThat(gateway.lookupCalls()).containsExactly("pk", "pk", "pk");
+
+        gateway.reset();
+        assertThat(gateway.lookup("pk").status()).isEqualTo("DONE");
+        assertThat(gateway.lookupCalls()).containsExactly("pk");
+    }
 }

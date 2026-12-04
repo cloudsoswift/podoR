@@ -10,6 +10,9 @@ import cloudsoswift.podoR.domain.queue.WaitingQueueService;
 import cloudsoswift.podoR.domain.seat.entity.Seat;
 import cloudsoswift.podoR.domain.seat.repository.SeatRepository;
 import cloudsoswift.podoR.domain.seatview.cache.SeatViewSnapshotCache;
+import cloudsoswift.podoR.domain.ticketing.compensation.PaymentCompensation;
+import cloudsoswift.podoR.domain.ticketing.compensation.PaymentCompensationRecorder;
+import cloudsoswift.podoR.domain.ticketing.compensation.PaymentCompensationRepository;
 import cloudsoswift.podoR.domain.ticketing.entity.Payment;
 import cloudsoswift.podoR.domain.ticketing.entity.TicketingItem;
 import cloudsoswift.podoR.domain.ticketing.entity.TicketingOrder;
@@ -77,6 +80,8 @@ class PaymentConfirmServiceTest {
     @Autowired TicketingOrderService ticketingOrderService;
     @Autowired PendingOrderExpiry pendingOrderExpiry;
     @Autowired JdbcTemplate jdbc;
+    @Autowired PaymentCompensationRepository compensationRepository;
+    @Autowired PaymentCompensationRecorder compensationRecorder;
 
     @MockitoBean SeatHoldService seatHoldService;
     @MockitoBean WaitingQueueService waitingQueue;
@@ -112,6 +117,7 @@ class PaymentConfirmServiceTest {
 
     @AfterEach
     void tearDown() {
+        compensationRepository.deleteAllInBatch();
         paymentRepository.deleteAllInBatch();
         itemRepository.deleteAllInBatch();
         orderRepository.deleteAllInBatch();
@@ -425,7 +431,7 @@ class PaymentConfirmServiceTest {
 
     private PaymentConfirmService serviceWith(PlatformTransactionManager txManager) {
         return new PaymentConfirmService(orderRepository, paymentRepository, eventSeatRepository,
-                seatVersionGenerator, seatHoldService, gateway, ticketingOrderService, txManager);
+                seatVersionGenerator, seatHoldService, gateway, ticketingOrderService, compensationRecorder, txManager);
     }
 
     @Test
@@ -455,5 +461,78 @@ class PaymentConfirmServiceTest {
         assertThat(seatStatuses()).containsOnly(SeatStatus.SOLD);
         // afterCommit 이 불리지 않았으니 confirm 이 대신 정리한다
         verify(waitingQueue).leave(EVENT_ID, user.getSeq());
+    }
+
+    // ── 보상 취소마저 실패하면 재시도 기록을 남긴다 ─────────────────────────────
+
+    private void assertRetryingRecord(String code) {
+        List<PaymentCompensation> all = compensationRepository.findAll();
+        assertThat(all).hasSize(1);
+        PaymentCompensation c = all.get(0);
+        assertThat(c.getOrderNumber()).isEqualTo(orderNumber);
+        assertThat(c.getPaymentKey()).isEqualTo(PAYMENT_KEY);
+        assertThat(c.getAmount()).isEqualTo(amount);
+        assertThat(c.getStatus()).isEqualTo(PaymentCompensation.STATUS_RETRYING);
+        assertThat(c.getAttempts()).isEqualTo(1);
+        assertThat(c.getLastErrorCode()).isEqualTo(code);
+        assertThat(c.getAttemptStartedAt()).isNull();
+    }
+
+    @Test
+    void 승인_결과를_모르는데_보상취소도_실패하면_RETRYING_기록이_남는다() {
+        // 경로 1: 확정 트랜잭션 A 안(좌석 잠금 중)에서 보상 취소 → 실패. A 가 롤백돼도 기록은 남아야 한다.
+        gateway.failNext("GATEWAY_UNAVAILABLE", "결제 대행사 통신에 실패했습니다.");
+        gateway.failCancelFor(PAYMENT_KEY, "PROVIDER_ERROR", "일시적인 오류");
+
+        assertThatThrownBy(() -> service.confirm(EVENT_ID, user.getSeq(), orderNumber, PAYMENT_KEY, amount))
+                .isInstanceOf(PaymentGatewayException.class);
+
+        assertRetryingRecord("PROVIDER_ERROR");
+        assertThat(order().getStatus()).isEqualTo(TicketingOrder.STATUS_FAILED);
+        assertThat(seatStatuses()).containsOnly(SeatStatus.AVAILABLE);
+    }
+
+    @Test
+    void 승인_후_커밋이_실패하고_보상취소도_실패하면_RETRYING_기록() {
+        // 경로 2: 확실한 롤백 → afterCompletion 에서 보상 취소 → 실패
+        gateway.onNextConfirm(() -> TransactionSynchronizationManager.registerSynchronization(
+                new TransactionSynchronization() {
+                    @Override
+                    public void beforeCommit(boolean readOnly) {
+                        throw new RuntimeException("commit boom");
+                    }
+                }));
+        gateway.failCancelFor(PAYMENT_KEY, "PROVIDER_ERROR", "일시적인 오류");
+
+        assertThatThrownBy(() -> service.confirm(EVENT_ID, user.getSeq(), orderNumber, PAYMENT_KEY, amount))
+                .isInstanceOf(RuntimeException.class);
+
+        assertRetryingRecord("PROVIDER_ERROR");
+        assertThat(order().getStatus()).isEqualTo(TicketingOrder.STATUS_FAILED);
+        assertThat(payment().getFailCode()).isEqualTo("CONFIRM_FAILED");
+    }
+
+    @Test
+    void 커밋_결과를_모르는데_롤백됐고_보상취소도_실패하면_RETRYING_기록() {
+        // 경로 3: 커밋 결과 불명 → DB 재조회로 PAID 아님 확인 → 보상 취소 → 실패
+        PaymentConfirmService svc = serviceWith(new UnknownOutcomeCommitTxManager(entityManagerFactory, false));
+        gateway.failCancelFor(PAYMENT_KEY, "PROVIDER_ERROR", "일시적인 오류");
+
+        assertThatThrownBy(() -> svc.confirm(EVENT_ID, user.getSeq(), orderNumber, PAYMENT_KEY, amount))
+                .isInstanceOf(TransactionSystemException.class);
+
+        assertRetryingRecord("PROVIDER_ERROR");
+        assertThat(order().getStatus()).isEqualTo(TicketingOrder.STATUS_FAILED);
+    }
+
+    @Test
+    void 보상취소가_성공하면_기록이_없다() {
+        gateway.failNext("GATEWAY_UNAVAILABLE", "결제 대행사 통신에 실패했습니다.");
+
+        assertThatThrownBy(() -> service.confirm(EVENT_ID, user.getSeq(), orderNumber, PAYMENT_KEY, amount))
+                .isInstanceOf(PaymentGatewayException.class);
+
+        assertThat(gateway.cancelCalls()).hasSize(1);
+        assertThat(compensationRepository.count()).isZero();
     }
 }
