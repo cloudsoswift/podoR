@@ -3,6 +3,7 @@ package cloudsoswift.podoR.domain.ticketing.service;
 import cloudsoswift.podoR.common.seat.SeatVersionGenerator;
 import cloudsoswift.podoR.domain.event.entity.SeatStatus;
 import cloudsoswift.podoR.domain.event.repository.EventSeatRepository;
+import cloudsoswift.podoR.domain.ticketing.compensation.PaymentCompensationRecorder;
 import cloudsoswift.podoR.domain.ticketing.dto.OrderCreatedResponse;
 import cloudsoswift.podoR.domain.ticketing.entity.Payment;
 import cloudsoswift.podoR.domain.ticketing.entity.TicketingOrder;
@@ -44,7 +45,7 @@ import java.util.List;
 @Service
 public class PaymentConfirmService {
 
-    static final String COMPENSATE_REASON = "주문 확정 실패";
+    public static final String COMPENSATE_REASON = "주문 확정 실패";
     static final String GATEWAY_UNAVAILABLE = "GATEWAY_UNAVAILABLE";
     static final String UNKNOWN = "UNKNOWN";
     private static final int MAX_FAIL_CODE = 50;
@@ -57,6 +58,7 @@ public class PaymentConfirmService {
     private final SeatHoldService seatHoldService;
     private final PaymentGateway gateway;
     private final TicketingOrderService ticketingOrderService;
+    private final PaymentCompensationRecorder compensationRecorder;
     private final TransactionTemplate txA;
     private final TransactionTemplate txB;
 
@@ -67,6 +69,7 @@ public class PaymentConfirmService {
                                  SeatHoldService seatHoldService,
                                  PaymentGateway gateway,
                                  TicketingOrderService ticketingOrderService,
+                                 PaymentCompensationRecorder compensationRecorder,
                                  PlatformTransactionManager transactionManager) {
         this.orderRepository = orderRepository;
         this.paymentRepository = paymentRepository;
@@ -75,6 +78,7 @@ public class PaymentConfirmService {
         this.seatHoldService = seatHoldService;
         this.gateway = gateway;
         this.ticketingOrderService = ticketingOrderService;
+        this.compensationRecorder = compensationRecorder;
         this.txA = new TransactionTemplate(transactionManager);
         this.txB = new TransactionTemplate(transactionManager);
         this.txB.setPropagationBehavior(TransactionDefinition.PROPAGATION_REQUIRES_NEW);
@@ -269,7 +273,10 @@ public class PaymentConfirmService {
                 .ifPresent(p -> p.fail(truncate(code, MAX_FAIL_CODE), truncate(message, MAX_FAIL_MESSAGE)));
     }
 
-    /** 보상 전액 취소. 승인 1건당 한 번만 일어나므로 멱등키를 주문번호로 고정한다. 실패는 로그만(수동 정리 대상). */
+    /**
+     * 보상 전액 취소. 승인 1건당 한 번만 일어나므로 멱등키를 주문번호로 고정한다.
+     * 실패하면 결제 보상 기록을 남겨 자동 재시도·관리자 처리로 넘긴다(재시도는 시도마다 새 멱등키).
+     */
     private void compensateOnce(Attempt attempt, String paymentKey, String orderNumber) {
         if (attempt.compensated) return;
         attempt.compensated = true;
@@ -278,8 +285,9 @@ public class PaymentConfirmService {
             gateway.cancel(paymentKey, amount, COMPENSATE_REASON, "compensate-" + orderNumber);
             log.warn("보상 취소 완료 orderNumber={} paymentKey={}", orderNumber, paymentKey);
         } catch (RuntimeException e) {
-            log.error("보상 취소 실패 — 수동 확인 필요 orderNumber={} paymentKey={} amount={}",
-                    orderNumber, paymentKey, amount, e);
+            log.error("보상 취소 실패 orderNumber={} paymentKey={} amount={}", orderNumber, paymentKey, amount, e);
+            String code = e instanceof PaymentGatewayException g ? g.code() : e.getClass().getSimpleName();
+            compensationRecorder.recordFirstFailure(orderNumber, paymentKey, amount, code, e.getMessage());
         }
     }
 

@@ -81,6 +81,15 @@ public class TossPaymentGateway implements PaymentGateway {
                 .body(Map.class));
     }
 
+    @Override
+    public PaymentLookup lookup(String paymentKey) {
+        Map<?, ?> res = call(() -> client.get().uri("/v1/payments/{paymentKey}", paymentKey)
+                .retrieve()
+                .body(Map.class));
+        Object status = res == null ? null : res.get("status");
+        return new PaymentLookup(status == null ? null : status.toString());
+    }
+
     private <T> T call(Supplier<T> request) {
         try {
             return request.get();
