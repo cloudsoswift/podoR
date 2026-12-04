@@ -8,6 +8,7 @@ const NAV = [
   { href: "/admin/users", label: "사용자 관리" },
   { href: "/admin/venues", label: "공연장 관리" },
   { href: "/admin/events", label: "이벤트 관리" },
+  { href: "/admin/payment-compensations", label: "결제 실패 처리" },
 ];
 
 export default function Sidebar() {
