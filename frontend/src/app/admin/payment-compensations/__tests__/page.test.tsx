@@ -182,3 +182,12 @@ test("주문이_결제완료라_환불하지_않은_건은_그렇게_보여준�
 
   expect(await screen.findByText("주문 결제 완료(환불 불필요)", { exact: false })).toBeInTheDocument();
 });
+
+test("새로고침을_누르면_같은_필터로_목록을_다시_불러온다", async () => {
+  const { listStatuses } = stub();
+  await renderPage();
+
+  await userEvent.click(screen.getByRole("button", { name: "새로고침" }));
+
+  await waitFor(() => expect(listStatuses).toEqual(["UNRESOLVED", "UNRESOLVED"]));
+});

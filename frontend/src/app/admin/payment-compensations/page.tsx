@@ -169,23 +169,32 @@ export default function PaymentCompensationsPage() {
     <div className="space-y-4">
       <div className="flex items-center justify-between">
         <h1 className="text-2xl font-bold text-gray-900">결제 실패 처리</h1>
-        <label className="flex items-center gap-2 text-sm text-gray-600">
-          상태
-          <select
-            value={filter}
-            onChange={(e) => {
-              setPage(0);
-              setFilter(e.target.value as Filter);
-            }}
-            className="rounded-lg border border-gray-200 bg-white px-3 py-2 text-sm"
+        <div className="flex items-center gap-3">
+          <button
+            onClick={() => load()}
+            disabled={loading}
+            className="rounded-lg border border-gray-200 bg-white px-3 py-2 text-sm text-gray-700 hover:bg-gray-50 disabled:opacity-50 cursor-pointer"
           >
-            {FILTERS.map((f) => (
-              <option key={f.value} value={f.value}>
-                {f.label}
-              </option>
-            ))}
-          </select>
-        </label>
+            새로고침
+          </button>
+          <label className="flex items-center gap-2 text-sm text-gray-600">
+            상태
+            <select
+              value={filter}
+              onChange={(e) => {
+                setPage(0);
+                setFilter(e.target.value as Filter);
+              }}
+              className="rounded-lg border border-gray-200 bg-white px-3 py-2 text-sm"
+            >
+              {FILTERS.map((f) => (
+                <option key={f.value} value={f.value}>
+                  {f.label}
+                </option>
+              ))}
+            </select>
+          </label>
+        </div>
       </div>
       <p className="text-sm text-gray-500">
         토스 승인 뒤 주문 확정이 실패해 결제를 돌려줘야 하는데, 취소 요청마저 실패한 건입니다. 자동 재시도(5분 간격 3회)로도
