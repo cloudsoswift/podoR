@@ -54,3 +54,20 @@ test("미해결이_없으면_강조하지_않는다", async () => {
   expect(label.closest("a")).toHaveTextContent("0");
   expect(label.closest("a")?.querySelector(".text-red-600")).toBeNull();
 });
+
+test("결제_실패_건수를_못_불러와도_다른_통계는_보여준다", async () => {
+  stub(0);
+  server.use(
+    http.get(`${BASE_URL}/admin/payment-compensations`, () =>
+      HttpResponse.json({ detail: "오류" }, { status: 500 }),
+    ),
+  );
+  await renderPage();
+
+  expect(await screen.findByText("결제 실패 건수를 불러오지 못했습니다.")).toBeInTheDocument();
+  expect(screen.getByText("5")).toBeInTheDocument();
+  expect(screen.getByText("3")).toBeInTheDocument();
+  expect(screen.getByText("7")).toBeInTheDocument();
+  expect(screen.getByText("미해결 결제 실패").closest("a")).toHaveTextContent("—");
+  expect(screen.queryByText("통계를 불러오지 못했습니다.")).not.toBeInTheDocument();
+});
