@@ -33,6 +33,9 @@ public class PaymentCompensation {
     /** 같은 결제로 주문이 결제 완료됨(동시 확정이 이김) — 돌려줄 돈이 아니다. */
     public static final String RESOLUTION_ORDER_PAID = "ORDER_PAID";
 
+    /** 해결 처리와 겹친 재시도가 실제로 환불에 성공했을 때 메모에 덧붙이는 문구. */
+    public static final String NOTE_REFUNDED_DURING_RESOLVE = "[시스템] 해결 처리와 겹친 재시도에서 토스 환불이 완료됨";
+
     /** 최초 보상 취소 1회 + 자동 재시도 3회. */
     public static final int MAX_ATTEMPTS = 4;
     /** 진행 중 표시가 유효한 시간. 이보다 오래된 표시는 처리 도중 서버가 죽은 흔적으로 보고 무시한다. */
@@ -159,6 +162,17 @@ public class PaymentCompensation {
         this.memo = truncate(memo, MAX_MESSAGE);
         resolvedAt = now;
         finishAttempt();
+    }
+
+    /** 메모 끝에 시스템 문구를 덧붙인다. 길이를 넘으면 기존 메모 쪽을 잘라 문구는 온전히 남긴다. */
+    public void appendNote(String note) {
+        if (memo == null || memo.isEmpty()) {
+            memo = truncate(note, MAX_MESSAGE);
+            return;
+        }
+        String sep = " / ";
+        int room = Math.max(0, MAX_MESSAGE - sep.length() - note.length());
+        memo = truncate(memo, room) + sep + note;
     }
 
     static String truncate(String s, int max) {

@@ -38,6 +38,7 @@ public class PaymentCompensationService {
 
     static final String MSG_RESOLVED = "이미 처리된 항목입니다.";
     static final String MSG_IN_PROGRESS = "자동 재시도가 진행 중입니다. 잠시 후 다시 확인해 주세요.";
+    static final String MSG_CONFLICT = "다른 처리와 겹쳤습니다. 목록을 새로고침해 주세요.";
     static final String ALL = "ALL";
     private static final Set<String> STATUSES = Set.of(PaymentCompensation.STATUS_RETRYING,
             PaymentCompensation.STATUS_UNRESOLVED, PaymentCompensation.STATUS_RESOLVED);
@@ -104,7 +105,8 @@ public class PaymentCompensationService {
                 return repository.saveAndFlush(c);
             });
         } catch (OptimisticLockingFailureException e) {
-            throw new ResponseStatusException(HttpStatus.CONFLICT, MSG_IN_PROGRESS);
+            // 대개 방금 끝난 시도의 결과 반영과 겹친 경우다 — 진행 중이라고 하지 않고 새로 보라고 안내한다.
+            throw new ResponseStatusException(HttpStatus.CONFLICT, MSG_CONFLICT);
         }
     }
 
@@ -209,6 +211,7 @@ public class PaymentCompensationService {
                 if (c.isResolved()) {
                     // 그사이 관리자가 해결 처리했다 — 그 결정을 덮어쓰지 않고 진행 중 표시만 지운다.
                     c.finishAttempt();
+                    noteIfRefunded(c, outcome);
                     return repository.saveAndFlush(c);
                 }
                 LocalDateTime now = LocalDateTime.now();
@@ -228,6 +231,32 @@ public class PaymentCompensationService {
         } catch (OptimisticLockingFailureException e) {
             // 반영 직전에 관리자가 해결 처리를 커밋했다. 그 결정을 존중한다.
             log.warn("보상 시도 결과 반영 충돌 — 다른 처리가 먼저 반영됨 seq={} outcome={}", seq, outcome, e);
+            if (outcome instanceof Outcome.Refunded) {
+                return noteRefundAfterConflict(seq, outcome);
+            }
+            return find(seq);
+        }
+    }
+
+    /** 해결 처리와 겹친 시도가 실제로 환불했다면 그 사실을 메모에 남긴다(관리자가 콘솔에서 또 환불하지 않도록). */
+    private void noteIfRefunded(PaymentCompensation c, Outcome outcome) {
+        if (outcome instanceof Outcome.Refunded) {
+            log.warn("해결 처리와 겹친 보상 재시도에서 환불 완료 seq={} orderNumber={}", c.getSeq(), c.getOrderNumber());
+            c.appendNote(PaymentCompensation.NOTE_REFUNDED_DURING_RESOLVE);
+        }
+    }
+
+    private PaymentCompensation noteRefundAfterConflict(Long seq, Outcome outcome) {
+        try {
+            return tx.execute(status -> {
+                PaymentCompensation c = find(seq);
+                if (c.isResolved()) {
+                    noteIfRefunded(c, outcome);
+                }
+                return repository.saveAndFlush(c);
+            });
+        } catch (RuntimeException e) {
+            log.error("보상 재시도 환불 완료를 기록하지 못함 — 수동 확인 필요 seq={}", seq, e);
             return find(seq);
         }
     }

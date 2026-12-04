@@ -306,9 +306,33 @@ class PaymentCompensationServiceTest {
 
         PaymentCompensation c = reload();
         assertThat(c.getResolution()).isEqualTo(PaymentCompensation.RESOLUTION_MANUAL);
-        assertThat(c.getMemo()).isEqualTo("콘솔에서 환불");
         assertThat(c.getResolvedBy()).isEqualTo(9L);
         assertThat(c.getAttemptStartedAt()).isNull();
+        // 그 시도의 환불도 성공했다 — 관리자 메모는 두고, 실제로 환불됐다는 사실을 덧붙인다(콘솔에서 또 환불하지 않도록).
+        assertThat(c.getMemo()).isEqualTo("콘솔에서 환불 / " + PaymentCompensation.NOTE_REFUNDED_DURING_RESOLVE);
+    }
+
+    @Test
+    void 해결처리와_겹친_시도가_환불하지_않았으면_메모를_덧붙이지_않는다() {
+        gateway.onNextCancel(() -> CompletableFuture
+                .runAsync(() -> service.resolveManually(seq, 9L, "콘솔에서 환불")).join());
+        gateway.failCancelFor(PK, "PROVIDER_ERROR", "일시적인 오류");
+
+        service.attempt(seq, Trigger.AUTO, null);
+
+        assertThat(reload().getMemo()).isEqualTo("콘솔에서 환불");
+    }
+
+    @Test
+    void 메모가_길어도_환불_사실은_잘리지_않는다() {
+        gateway.onNextCancel(() -> CompletableFuture
+                .runAsync(() -> service.resolveManually(seq, 9L, "m".repeat(500))).join());
+
+        service.attempt(seq, Trigger.AUTO, null);
+
+        String memo = reload().getMemo();
+        assertThat(memo).hasSize(PaymentCompensation.MAX_MESSAGE);
+        assertThat(memo).endsWith(" / " + PaymentCompensation.NOTE_REFUNDED_DURING_RESOLVE);
     }
 
     @Test

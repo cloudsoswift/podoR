@@ -1,6 +1,7 @@
 package cloudsoswift.podoR.domain.ticketing.compensation;
 
 import lombok.extern.slf4j.Slf4j;
+import org.springframework.dao.DataIntegrityViolationException;
 import org.springframework.stereotype.Component;
 import org.springframework.transaction.PlatformTransactionManager;
 import org.springframework.transaction.TransactionDefinition;
@@ -36,6 +37,9 @@ public class PaymentCompensationRecorder {
             });
             log.warn("보상 취소 실패 — 자동 재시도 대기 orderNumber={} paymentKey={} amount={} code={}",
                     orderNumber, paymentKey, amount, code);
+        } catch (DataIntegrityViolationException e) {
+            // 같은 주문이 거의 동시에 기록돼 유니크 제약에 걸렸다 — 행은 이미 있다.
+            log.info("보상 취소 실패 — 이미 기록됨 orderNumber={} code={}", orderNumber, code);
         } catch (RuntimeException e) {
             log.error("보상 취소 실패 기록 실패 — 수동 확인 필요 orderNumber={} paymentKey={} amount={} code={}",
                     orderNumber, paymentKey, amount, code, e);
