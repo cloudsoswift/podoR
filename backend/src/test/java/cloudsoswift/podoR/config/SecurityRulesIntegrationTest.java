@@ -123,4 +123,20 @@ class SecurityRulesIntegrationTest {
                                 .SecurityMockMvcRequestPostProcessors.authentication(user(100L))))
                 .andExpect(status().isNotFound());
     }
+
+    @Test
+    void USER_는_결제보상_목록에_403() throws Exception {
+        mvc.perform(get("/admin/payment-compensations")
+                        .with(org.springframework.security.test.web.servlet.request
+                                .SecurityMockMvcRequestPostProcessors.authentication(withRole(100L, "USER"))))
+                .andExpect(status().isForbidden());
+    }
+
+    @Test
+    void USER_는_결제보상_재시도를_할_수_없다_403() throws Exception {
+        mvc.perform(post("/admin/payment-compensations/1/retry")
+                        .with(org.springframework.security.test.web.servlet.request
+                                .SecurityMockMvcRequestPostProcessors.authentication(withRole(100L, "USER"))))
+                .andExpect(status().isForbidden());
+    }
 }
