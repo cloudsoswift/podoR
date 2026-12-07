@@ -3,6 +3,7 @@
 import { useCallback, useEffect, useState } from "react";
 import DataTable, { Column } from "@/components/admin/DataTable";
 import Pagination from "@/components/admin/Pagination";
+import Toast from "@/components/admin/Toast";
 import {
   CompensationStatus,
   listCompensations,
@@ -56,8 +57,9 @@ export default function PaymentCompensationsPage() {
   const [totalPages, setTotalPages] = useState(0);
   const [loading, setLoading] = useState(true);
   const [loadError, setLoadError] = useState<string | null>(null);
-  const [actionError, setActionError] = useState<string | null>(null);
-  const [notice, setNotice] = useState<string | null>(null);
+  /** 재시도·해결 처리 결과. 필터·페이지를 바꾸거나 새로고침하면 지운다(지난 처리의 결과라서). */
+  const [toast, setToast] = useState<{ message: string; tone: "success" | "error" } | null>(null);
+  const closeToast = useCallback(() => setToast(null), []);
   const [busySeq, setBusySeq] = useState<number | null>(null);
 
   const load = useCallback(async () => {
@@ -80,18 +82,17 @@ export default function PaymentCompensationsPage() {
 
   const run = async (seq: number, action: () => Promise<PaymentCompensation>) => {
     setBusySeq(seq);
-    setActionError(null);
-    setNotice(null);
+    setToast(null);
     try {
       const result = await action();
       // 목록 필터에 따라 처리한 행이 사라질 수 있어(성공·실패 모두) 결과를 따로 알려 준다.
-      setNotice(
+      setToast(
         result.status === "RESOLVED"
-          ? `해결됨 — ${RESOLUTION_LABEL[result.resolution ?? ""] ?? result.resolution}`
-          : `재시도에 실패했습니다 (${result.lastErrorCode}). 미해결로 남습니다.`,
+          ? { message: `해결됨 — ${RESOLUTION_LABEL[result.resolution ?? ""] ?? result.resolution}`, tone: "success" }
+          : { message: `재시도에 실패했습니다 (${result.lastErrorCode}). 미해결로 남습니다.`, tone: "error" },
       );
     } catch (e) {
-      setActionError(errorDetail(e, "처리하지 못했습니다."));
+      setToast({ message: errorDetail(e, "처리하지 못했습니다."), tone: "error" });
     } finally {
       setBusySeq(null);
     }
@@ -171,7 +172,10 @@ export default function PaymentCompensationsPage() {
         <h1 className="text-2xl font-bold text-gray-900">결제 실패 처리</h1>
         <div className="flex items-center gap-3">
           <button
-            onClick={() => load()}
+            onClick={() => {
+              setToast(null);
+              load();
+            }}
             disabled={loading}
             className="rounded-lg border border-gray-200 bg-white px-3 py-2 text-sm text-gray-700 hover:bg-gray-50 disabled:opacity-50 cursor-pointer"
           >
@@ -182,6 +186,7 @@ export default function PaymentCompensationsPage() {
             <select
               value={filter}
               onChange={(e) => {
+                setToast(null);
                 setPage(0);
                 setFilter(e.target.value as Filter);
               }}
@@ -201,8 +206,7 @@ export default function PaymentCompensationsPage() {
         안 되면 미해결로 남습니다. 토스 상점관리자에서 직접 환불했다면 &lsquo;해결 처리&rsquo;를 누르세요.
       </p>
 
-      {notice && <p className="text-sm text-gray-700">{notice}</p>}
-      {actionError && <p className="text-sm text-red-500">{actionError}</p>}
+      {toast && <Toast message={toast.message} tone={toast.tone} onClose={closeToast} />}
 
       <DataTable
         columns={columns}
@@ -213,7 +217,14 @@ export default function PaymentCompensationsPage() {
         emptyMessage="처리할 항목이 없습니다."
       />
 
-      <Pagination page={page} totalPages={totalPages} onChange={setPage} />
+      <Pagination
+        page={page}
+        totalPages={totalPages}
+        onChange={(p) => {
+          setToast(null);
+          setPage(p);
+        }}
+      />
     </div>
   );
 }

@@ -191,3 +191,34 @@ test("새로고침을_누르면_같은_필터로_목록을_다시_불러온다",
 
   await waitFor(() => expect(listStatuses).toEqual(["UNRESOLVED", "UNRESOLVED"]));
 });
+
+test("처리_결과_알림은_닫기로_지울_수_있다", async () => {
+  stub();
+  await renderPage();
+
+  await userEvent.click(screen.getByRole("button", { name: "재시도" }));
+  expect(await screen.findByText("해결됨 — 관리자 재시도")).toBeInTheDocument();
+
+  await userEvent.click(screen.getByRole("button", { name: "알림 닫기" }));
+  expect(screen.queryByText("해결됨 — 관리자 재시도")).not.toBeInTheDocument();
+});
+
+test("필터를_바꾸거나_새로고침하면_알림이_사라진다", async () => {
+  stub();
+  server.use(
+    http.post(`${BASE_URL}/admin/payment-compensations/1/retry`, () =>
+      HttpResponse.json({ detail: "자동 재시도가 진행 중입니다. 잠시 후 다시 확인해 주세요." }, { status: 409 }),
+    ),
+  );
+  await renderPage();
+
+  await userEvent.click(screen.getByRole("button", { name: "재시도" }));
+  expect(await screen.findByRole("alert")).toHaveTextContent("자동 재시도가 진행 중입니다");
+  await userEvent.click(screen.getByRole("button", { name: "새로고침" }));
+  expect(screen.queryByRole("alert")).not.toBeInTheDocument();
+
+  await userEvent.click(await screen.findByRole("button", { name: "재시도" }));
+  expect(await screen.findByRole("alert")).toBeInTheDocument();
+  await userEvent.selectOptions(screen.getByLabelText("상태"), "전체");
+  expect(screen.queryByRole("alert")).not.toBeInTheDocument();
+});
