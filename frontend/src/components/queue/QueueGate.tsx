@@ -16,6 +16,8 @@ const MAX_TIMEOUT_MS = 2_147_483_647;
 type GateState =
   | { kind: "checking" }
   | { kind: "error" }
+  /** 좌석 선택 시간(입장권)이 끝났거나 잃었다. 다시 줄을 서지 않고 안내만 한다. */
+  | { kind: "expired" }
   | { kind: "ready"; res: QueueStatusResponse };
 
 interface Props {
@@ -43,12 +45,16 @@ export default function QueueGate({ eventId, children, pollMs = 2500, retryMs = 
   /** 화면은 그대로 두고 서버에 다시 확인한다 — 오픈 시각 도달 시. */
   const recheck = useCallback(() => setAttempt((n) => n + 1), []);
 
-  /** children 을 즉시 내리고 처음부터 다시 줄을 선다 — 입장권 만료·상실 시. */
-  const requeue = useCallback(() => {
+  /**
+   * 입장권 만료·상실 시: children 을 즉시 내리고 만료 안내를 보여준다.
+   * 자동으로 다시 줄을 서면, 기다리는 사람이 없을 때 곧바로 새 입장권이 나와 시간 제한이 무의미해진다.
+   * 만료된 입장권은 서버도 다음 요청 때 정리하지만, 자리를 바로 비우도록 반납을 보낸다.
+   */
+  const expire = useCallback(() => {
     lastStatus.current = null;
-    setState({ kind: "checking" });
-    setAttempt((n) => n + 1);
-  }, []);
+    setState({ kind: "expired" });
+    leaveQueue(eventId).catch(() => {});
+  }, [eventId]);
 
   // 입장 요청. WAITING 이면 pollMs 마다 반복한다(setTimeout 체인이라 요청이 겹치지 않는다).
   useEffect(() => {
@@ -84,7 +90,7 @@ export default function QueueGate({ eventId, children, pollMs = 2500, retryMs = 
     };
   }, [eventId, attempt, pollMs]);
 
-  // 시각 기반 전환: 오픈 시각 도달 → 재확인 / 입장권 만료 → 재입장.
+  // 시각 기반 전환: 오픈 시각 도달 → 재확인 / 입장권 만료 → 만료 안내.
   useEffect(() => {
     if (state.kind !== "ready") return;
     const { res } = state;
@@ -96,20 +102,20 @@ export default function QueueGate({ eventId, children, pollMs = 2500, retryMs = 
       timer = setTimeout(recheck, untilOpen > 0 ? Math.min(untilOpen, MAX_TIMEOUT_MS) : retryMs);
     } else if (res.status === "ADMITTED" && res.passExpiresAt) {
       const untilExpiry = new Date(res.passExpiresAt).getTime() - Date.now();
-      timer = setTimeout(requeue, Math.min(Math.max(0, untilExpiry), MAX_TIMEOUT_MS));
+      timer = setTimeout(expire, Math.min(Math.max(0, untilExpiry), MAX_TIMEOUT_MS));
     }
 
     return () => clearTimeout(timer);
-  }, [state, recheck, requeue, retryMs]);
+  }, [state, recheck, expire, retryMs]);
 
   // 입장권 상실(게이트 대상 API 의 403) — axios 인터셉터가 알린다. 다른 회차의 알림은 무시한다.
   useEffect(() => {
     const onPassLost = (e: Event) => {
-      if ((e as CustomEvent<QueuePassLostDetail>).detail?.eventId === eventId) requeue();
+      if ((e as CustomEvent<QueuePassLostDetail>).detail?.eventId === eventId) expire();
     };
     window.addEventListener(QUEUE_PASS_LOST_EVENT, onPassLost);
     return () => window.removeEventListener(QUEUE_PASS_LOST_EVENT, onPassLost);
-  }, [eventId, requeue]);
+  }, [eventId, expire]);
 
   // 떠날 때 반납한다.
   // - 앱 안에서 떠남(레이아웃 언마운트): releaseDelayMs 뒤 반납. StrictMode(개발)는 mount → cleanup → mount 로
@@ -151,9 +157,25 @@ export default function QueueGate({ eventId, children, pollMs = 2500, retryMs = 
     );
   }
 
+  const toEvent = () => router.push(`/events/${eventId}`);
+
   return (
-    <GateFrame onBack={() => router.push(`/events/${eventId}`)}>
+    <GateFrame onBack={toEvent}>
       {state.kind === "checking" && <p className="text-sm text-gray-500">입장 확인 중…</p>}
+
+      {state.kind === "expired" && (
+        <>
+          <p className="text-lg font-semibold text-gray-900">좌석 선택 시간이 만료되었습니다</p>
+          <p className="text-sm text-gray-600">처음부터 다시 예매해 주세요.</p>
+          <button
+            type="button"
+            onClick={toEvent}
+            className="mt-4 w-full rounded-lg bg-indigo-600 px-4 py-2 text-sm font-medium text-white hover:bg-indigo-700"
+          >
+            확인
+          </button>
+        </>
+      )}
 
       {state.kind === "error" && (
         <p className="text-sm text-red-600">대기열 정보를 불러오지 못했습니다.</p>
