@@ -4,7 +4,7 @@ import { useMemo, useState } from "react";
 import { AxiosError } from "axios";
 import { Section } from "@/components/seatmap/core/types";
 import { SeatRow } from "@/components/seatmap/core/seatTypes";
-import { validateLayout } from "@/components/seatmap/core/layoutValidation";
+import { LayoutProblem } from "@/components/seatmap/core/layoutValidation";
 import {
   buildSeatmapPayload,
   cancelPreviewOf,
@@ -19,6 +19,8 @@ interface Props {
   venueSeq: number;
   sections: Section[];
   rowsBySection: Record<string, SeatRow[]>;
+  // 저장을 막는 사유(SeatmapStudio 가 계산). 표시는 캔버스 위 패널이 맡는다.
+  problems: LayoutProblem[];
 }
 
 type Status =
@@ -35,6 +37,7 @@ export default function SeatmapRegisterBar({
   venueSeq,
   sections,
   rowsBySection,
+  problems,
 }: Props) {
   const [status, setStatus] = useState<Status>({ kind: "idle" });
   const [showJson, setShowJson] = useState(false);
@@ -57,8 +60,6 @@ export default function SeatmapRegisterBar({
   const hasDuplicateNames = duplicateNames.length > 0;
 
   // 이름 없는 줄·번호 중복·좌석 겹침·섹션 밖 좌석·섹션 겹침이 있으면 저장하지 않는다.
-  const problems = useMemo(() => validateLayout(sections, rowsBySection), [sections, rowsBySection]);
-
   const canSubmit = status.kind !== "loading" && !hasDuplicateNames && problems.length === 0;
 
   async function handleRegister() {
@@ -151,14 +152,6 @@ export default function SeatmapRegisterBar({
           </span>
         )}
       </div>
-
-      {problems.length > 0 && (
-        <ul className="border-t border-gray-100 px-4 py-2 text-xs text-red-600">
-          {problems.map((p) => (
-            <li key={p}>{p}</li>
-          ))}
-        </ul>
-      )}
 
       <ConfirmDialog
         open={cancelPreview !== null}

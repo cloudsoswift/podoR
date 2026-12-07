@@ -159,3 +159,32 @@ export function setRowSeatCount(row: SeatRow, seatCount: number): SeatRow {
   const localFirst = rotate(rowLocalCenters(next)[0], next.rotation);
   return { ...next, center: { x: first.x - localFirst.x, y: first.y - localFirst.y } };
 }
+
+// 화면 순서에서 같은 높이로 보는 y 차이(콘텐츠 단위).
+const SAME_LINE_EPS = 1;
+
+/** 화면 위→아래(줄 중심 y), 높이가 같으면 왼쪽부터(x) 정렬한 새 배열. */
+export function sortRowsByScreen(rows: SeatRow[]): SeatRow[] {
+  return [...rows].sort((a, b) => {
+    const dy = a.center.y - b.center.y;
+    return Math.abs(dy) > SAME_LINE_EPS ? dy : a.center.x - b.center.x;
+  });
+}
+
+/**
+ * 줄 이름 라벨 위치: 화면상 왼쪽 끝 좌석(첫·끝 좌석 중 x 가 작은 쪽, 같으면 위쪽)에서
+ * 줄 바깥쪽(반대쪽 끝 → 이 끝 방향)으로 간격 한 칸. 1석 줄은 왼쪽으로 한 칸.
+ */
+export function rowLabelAnchor(row: SeatRow): Point {
+  const local = rowLocalCenters(row);
+  const a = rowToWorld(row, local[0]);
+  if (local.length === 1) return { x: a.x - row.spacing, y: a.y };
+  const b = rowToWorld(row, local[local.length - 1]);
+  const aFirst = Math.abs(a.x - b.x) > SAME_LINE_EPS ? a.x < b.x : a.y < b.y;
+  const [end, other] = aFirst ? [a, b] : [b, a];
+  const len = Math.hypot(end.x - other.x, end.y - other.y) || 1;
+  return {
+    x: end.x + ((end.x - other.x) / len) * row.spacing,
+    y: end.y + ((end.y - other.y) / len) * row.spacing,
+  };
+}

@@ -78,15 +78,29 @@ test("섹션 겹침: 변이 같은 직선 위에 놓인 부분 겹침도 잡는�
   expect(findSectionOverlaps([rect("a", 0, 0, 10, 10), rect("b", 0, 10, 10, 20)]).size).toBe(0);
 });
 
-test("validateLayout: 사유 메시지", () => {
+const msgs = (...args: Parameters<typeof validateLayout>) => validateLayout(...args).map((p) => p.message);
+
+test("validateLayout: 종류와 섹션 id", () => {
   const sec = square("s", "A구역", 0, 0, 300);
   const row = newRow("r1", 3, { x: 100, y: 100 });
   expect(validateLayout([sec], { s: [row, { ...row, id: "r2" }] })).toEqual([
+    { kind: "unnamed", sectionId: "s", message: "A구역: 이름 없는 줄 2개" },
+    { kind: "overlap", sectionId: "s", message: "A구역: 겹친 좌석 6석" },
+  ]);
+  expect(validateLayout([sec, square("t", "B구역", 100, 100, 300)], {})).toEqual([
+    { kind: "sectionOverlap", message: "겹친 섹션: A구역, B구역" },
+  ]);
+});
+
+test("validateLayout: 사유 메시지", () => {
+  const sec = square("s", "A구역", 0, 0, 300);
+  const row = newRow("r1", 3, { x: 100, y: 100 });
+  expect(msgs([sec], { s: [row, { ...row, id: "r2" }] })).toEqual([
     "A구역: 이름 없는 줄 2개",
     "A구역: 겹친 좌석 6석",
   ]);
-  expect(validateLayout([sec], { s: [{ ...row, name: "A" }], gone: [row] })).toEqual([]);
-  expect(validateLayout([sec, square("t", "B구역", 100, 100, 300)], {})).toEqual([
+  expect(msgs([sec], { s: [{ ...row, name: "A" }], gone: [row] })).toEqual([]);
+  expect(msgs([sec, square("t", "B구역", 100, 100, 300)], {})).toEqual([
     "겹친 섹션: A구역, B구역",
   ]);
 });
@@ -94,7 +108,7 @@ test("validateLayout: 사유 메시지", () => {
 test("줄 이름은 앞뒤 공백을 빼고 10자까지(백엔드 row_number 길이)", () => {
   const sec = square("s", "A구역", 0, 0, 300);
   const long = { ...newRow("r1", 2, { x: 100, y: 100 }), name: "12345678901" };
-  expect(validateLayout([sec], { s: [long] })).toEqual(["A구역: 줄 이름이 10자를 넘는 줄 1개"]);
+  expect(msgs([sec], { s: [long] })).toEqual(["A구역: 줄 이름이 10자를 넘는 줄 1개"]);
   const padded = { ...newRow("r2", 2, { x: 100, y: 100 }), name: " 1234567890 " };
-  expect(validateLayout([sec], { s: [padded] })).toEqual([]);
+  expect(msgs([sec], { s: [padded] })).toEqual([]);
 });

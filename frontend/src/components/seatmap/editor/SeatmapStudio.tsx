@@ -1,12 +1,13 @@
 "use client";
 
-import { useCallback, useEffect, useState } from "react";
+import { useCallback, useEffect, useMemo, useState } from "react";
 import SectionEditor from "./SectionEditor";
 import RowEditor from "./RowEditor";
 import SeatmapRegisterBar from "./SeatmapRegisterBar";
 import { BackgroundImage, Section } from "@/components/seatmap/core/types";
 import { SeatRow } from "@/components/seatmap/core/seatTypes";
 import { translateRows } from "@/components/seatmap/core/rowGeometry";
+import { validateLayout } from "@/components/seatmap/core/layoutValidation";
 import { getVenueLayout, parseSeatmapDoc } from "@/components/seatmap/core/seatmapApi";
 
 interface Props {
@@ -73,6 +74,9 @@ export default function SeatmapStudio({ venueSeq }: Props) {
     [editingId],
   );
 
+  // 저장을 막는 사유. 저장 바(저장 가능 여부)와 두 에디터(사유 패널)가 함께 쓴다.
+  const problems = useMemo(() => validateLayout(sections, rowsBySection), [sections, rowsBySection]);
+
   function handleEditSeats(section: Section) {
     setEditing(section);
   }
@@ -106,6 +110,7 @@ export default function SeatmapStudio({ venueSeq }: Props) {
         venueSeq={venueSeq}
         sections={sections}
         rowsBySection={rowsBySection}
+        problems={problems}
       />
       <div className="min-h-0 flex-1">
         <div className={editing ? "hidden" : "h-full"}>
@@ -116,6 +121,8 @@ export default function SeatmapStudio({ venueSeq }: Props) {
             onBackgroundChange={setBackground}
             onSectionMove={handleSectionMove}
             keyboardEnabled={!editing}
+            // 숨겨진 동안에는 패널을 그리지 않는다(줄 에디터 패널과 중복 방지).
+            problems={editing ? [] : problems}
           />
         </div>
         {editing && (
@@ -127,6 +134,7 @@ export default function SeatmapStudio({ venueSeq }: Props) {
               background={background}
               onExit={handleExit}
               onRowsChange={handleRowsChange}
+              problems={problems}
             />
           </div>
         )}

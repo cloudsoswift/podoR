@@ -5,6 +5,7 @@ import { server } from "@/mocks/server";
 import { BASE_URL } from "@/mocks/handlers";
 import { newRow } from "@/components/seatmap/core/rowGeometry";
 import { SeatmapPayload } from "@/components/seatmap/core/seatmapApi";
+import { validateLayout } from "@/components/seatmap/core/layoutValidation";
 import { Section } from "@/components/seatmap/core/types";
 import SeatmapRegisterBar from "../SeatmapRegisterBar";
 
@@ -28,16 +29,19 @@ function stubRegister() {
   return bodies;
 }
 
-test("저장을 막는 문제가 있으면 사유를 보여 주고 요청하지 않는다", async () => {
+test("저장을 막는 문제가 있으면 저장하지 않는다", async () => {
   const bodies = stubRegister();
+  const rows = { s1: [newRow("r1", 3, { x: 100, y: 100 })] };
   render(
     <SeatmapRegisterBar
       venueSeq={1}
       sections={[section]}
-      rowsBySection={{ s1: [newRow("r1", 3, { x: 100, y: 100 })] }}
+      rowsBySection={rows}
+      problems={validateLayout([section], rows)}
     />,
   );
-  expect(screen.getByText("A구역: 이름 없는 줄 1개")).toBeInTheDocument();
+  // 사유는 캔버스 위 패널에서 보여 준다(바에는 표시하지 않아 에디터가 밀리지 않는다).
+  expect(screen.queryByText("A구역: 이름 없는 줄 1개")).not.toBeInTheDocument();
   const save = screen.getByRole("button", { name: "저장" });
   expect(save).toBeDisabled();
   await userEvent.setup().click(save);
@@ -47,7 +51,7 @@ test("저장을 막는 문제가 있으면 사유를 보여 주고 요청하지 
 test("문제가 없으면 번호 있는 좌석을 보낸다", async () => {
   const bodies = stubRegister();
   const row = { ...newRow("r1", 3, { x: 100, y: 100 }), name: "A", unavailable: [1], skipUnavailableNumbers: true };
-  render(<SeatmapRegisterBar venueSeq={1} sections={[section]} rowsBySection={{ s1: [row] }} />);
+  render(<SeatmapRegisterBar problems={[]} venueSeq={1} sections={[section]} rowsBySection={{ s1: [row] }} />);
   await userEvent.setup().click(screen.getByRole("button", { name: "저장" }));
   await waitFor(() => expect(bodies).toHaveLength(1));
   expect(bodies[0].seats).toHaveLength(2);
@@ -84,7 +88,7 @@ const namedRow = () => ({ ...newRow("r1", 3, { x: 100, y: 100 }), name: "A" });
 test("예매가 취소되는 저장은 확인 창을 띄우고, 확인하면 확인 수를 붙여 다시 보낸다", async () => {
   const bodies = stubConfirmFlow([3]);
   const user = userEvent.setup();
-  render(<SeatmapRegisterBar venueSeq={1} sections={[section]} rowsBySection={{ s1: [namedRow()] }} />);
+  render(<SeatmapRegisterBar problems={[]} venueSeq={1} sections={[section]} rowsBySection={{ s1: [namedRow()] }} />);
   await user.click(screen.getByRole("button", { name: "저장" }));
 
   expect(await screen.findByText(/주문 2건\(3석\)/)).toBeInTheDocument();
@@ -100,7 +104,7 @@ test("예매가 취소되는 저장은 확인 창을 띄우고, 확인하면 확
 test("확인 창에서 돌아가면 다시 보내지 않는다", async () => {
   const bodies = stubConfirmFlow([3]);
   const user = userEvent.setup();
-  render(<SeatmapRegisterBar venueSeq={1} sections={[section]} rowsBySection={{ s1: [namedRow()] }} />);
+  render(<SeatmapRegisterBar problems={[]} venueSeq={1} sections={[section]} rowsBySection={{ s1: [namedRow()] }} />);
   await user.click(screen.getByRole("button", { name: "저장" }));
   await user.click(await screen.findByRole("button", { name: "돌아가기" }));
 
@@ -112,7 +116,7 @@ test("확인하는 사이 취소 수가 바뀌면 새 수로 다시 확인받는
   // 첫 요청 3석 → 확인(3) 시점엔 이미 4석
   const bodies = stubConfirmFlow([3, 4, 4]);
   const user = userEvent.setup();
-  render(<SeatmapRegisterBar venueSeq={1} sections={[section]} rowsBySection={{ s1: [namedRow()] }} />);
+  render(<SeatmapRegisterBar problems={[]} venueSeq={1} sections={[section]} rowsBySection={{ s1: [namedRow()] }} />);
   await user.click(screen.getByRole("button", { name: "저장" }));
   await user.click(await screen.findByRole("button", { name: "예매 취소하고 저장" }));
 
@@ -133,7 +137,7 @@ test("일괄 취소 환불이 실패하면(ProblemDetail) detail 사유를 보�
     ),
   );
   const row = { ...newRow("r1", 3, { x: 100, y: 100 }), name: "A" };
-  render(<SeatmapRegisterBar venueSeq={1} sections={[section]} rowsBySection={{ s1: [row] }} />);
+  render(<SeatmapRegisterBar problems={[]} venueSeq={1} sections={[section]} rowsBySection={{ s1: [row] }} />);
   await userEvent.setup().click(screen.getByRole("button", { name: "저장" }));
   expect(await screen.findByText("저장 실패 — (502) 환불에 실패한 예매가 있습니다: O1")).toBeInTheDocument();
 });

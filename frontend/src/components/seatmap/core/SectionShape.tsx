@@ -1,5 +1,6 @@
 import { sectionToPath } from "./geometry";
 import { HandleSide, Section } from "./types";
+import { PROBLEM_COLORS } from "./problemColors";
 
 interface Props {
   section: Section;
@@ -54,7 +55,7 @@ export default function SectionShape({
         d={d}
         fill={section.color}
         fillOpacity={dimmed ? 0.1 : selected ? 0.45 : 0.28}
-        stroke={invalid ? "#ef4444" : dimmed ? "#9ca3af" : section.color}
+        stroke={invalid ? PROBLEM_COLORS.sectionOverlap : dimmed ? "#9ca3af" : section.color}
         strokeWidth={(selected || invalid ? 2.5 : 1.5) * s}
         data-invalid={invalid ? "true" : undefined}
         strokeLinejoin="round"

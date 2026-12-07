@@ -23,17 +23,21 @@ function Harness({
   rows,
   mode = "row",
   background = null,
+  highlightRowId = null,
 }: {
   rows: SeatRow[];
   mode?: RowEditorMode;
   background?: BackgroundImage | null;
+  highlightRowId?: string | null;
 }) {
   const [state, dispatch] = useReducer(rowEditorReducer, undefined, () => ({
     ...createRowEditorState(section, rows),
     mode,
   }));
   const pz = usePanZoom();
-  return <RowCanvas pz={pz} state={state} dispatch={dispatch} background={background} />;
+  return (
+    <RowCanvas pz={pz} state={state} dispatch={dispatch} background={background} highlightRowId={highlightRowId} />
+  );
 }
 
 let restore: () => void;
@@ -217,4 +221,60 @@ test("Ctrl+클릭만 하면(움직이지 않으면) 복제하지 않는다", () 
   const { click, rowIds } = setup({ rows: [r1, r2] });
   click(80, 100, { ctrlKey: true });
   expect(rowIds()).toEqual(["r1", "r2"]);
+});
+
+test("번호 중복 좌석은 보라 테두리", () => {
+  const { seat } = setup({ rows: [r1, { ...r2, name: "A" }] });
+  expect(seat("r1#0")).toHaveAttribute("stroke", "#a855f7");
+});
+
+test("slop 이내로 움직였다 떼면 줄이 움직이지 않는다", () => {
+  const { drag, seat, rowEl } = setup({ rows: [r1, r2] });
+  const before = seat("r1#0").getAttribute("cx");
+  drag([80, 100], [83, 100]);
+  expect(seat("r1#0")).toHaveAttribute("cx", before);
+  expect(rowEl("r1")).toHaveAttribute("data-selected", "true");
+});
+
+test("slop 을 넘으면 누른 지점 기준 전체 거리만큼 움직인다", () => {
+  const { drag, seat } = setup({ rows: [r1, r2] });
+  const before = Number(seat("r1#0").getAttribute("cx"));
+  drag([80, 100], [110, 100]);
+  expect(Number(seat("r1#0").getAttribute("cx"))).toBeCloseTo(before + 30);
+});
+
+test("여러 줄 선택 중 한 줄을 클릭하면 그 줄만 선택된다", () => {
+  const { click, rowEl } = setup({ rows: [r1, r2] });
+  click(80, 100);
+  click(80, 200, { shiftKey: true });
+  click(80, 200);
+  expect(rowEl("r1")).toHaveAttribute("data-selected", "false");
+  expect(rowEl("r2")).toHaveAttribute("data-selected", "true");
+});
+
+test("여러 줄 선택 중 한 줄을 끌면 함께 움직인다", () => {
+  const { click, drag, seat } = setup({ rows: [r1, r2] });
+  click(80, 100);
+  click(80, 200, { shiftKey: true });
+  const y1 = Number(seat("r1#0").getAttribute("cy"));
+  const y2 = Number(seat("r2#0").getAttribute("cy"));
+  drag([80, 200], [80, 230]);
+  expect(Number(seat("r1#0").getAttribute("cy"))).toBeCloseTo(y1 + 30);
+  expect(Number(seat("r2#0").getAttribute("cy"))).toBeCloseTo(y2 + 30);
+});
+
+test("highlightRowId 줄은 강조 표시", () => {
+  const { rowEl } = setup({ rows: [r1, r2], highlightRowId: "r2" });
+  expect(rowEl("r2")).toHaveAttribute("data-highlighted", "true");
+  expect(rowEl("r1")).not.toHaveAttribute("data-highlighted", "true");
+});
+
+test("줄 이름 라벨은 좌석이 화면에서 충분히 클 때만, 이름 없는 줄은 없음", () => {
+  const label = (c: HTMLElement, id: string) => c.querySelector(`[data-row-label="${id}"]`);
+  const big = setup({ rows: [r1, { ...r2, name: "" }] });
+  expect(label(big.container, "r1")).toHaveTextContent("A");
+  expect(label(big.container, "r2")).toBeNull();
+  big.unmount();
+  const small = setup({ rows: [{ ...r1, seatRadius: 4, spacing: 10 }] });
+  expect(label(small.container, "r1")).toBeNull();
 });

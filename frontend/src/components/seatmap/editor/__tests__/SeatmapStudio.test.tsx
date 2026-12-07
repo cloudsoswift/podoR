@@ -55,5 +55,24 @@ test("줄 에디터에서 바꾼 줄이 나가기 전에도 상단 저장 바에
   const { user } = await enterRowEditor();
   await user.click(screen.getByRole("button", { name: "줄 추가" }));
   expect(screen.getByText("섹션 1개 · 좌석 13석")).toBeInTheDocument();
-  expect(screen.getByText("A구역: 이름 없는 줄 1개")).toBeInTheDocument();
+  const problem = screen.getByText("A구역: 이름 없는 줄 1개");
+  // 저장 바가 아니라 캔버스 상자 위 패널에 보인다.
+  expect(problem.closest(".rounded-xl")).not.toBeNull();
+  await user.type(screen.getByLabelText("줄 이름"), "B");
+  expect(screen.queryByText("A구역: 이름 없는 줄 1개")).not.toBeInTheDocument();
+});
+
+test("섹션 편집 화면에도 사유 패널이 보인다", async () => {
+  server.use(
+    http.get(`${BASE_URL}/venues/1/layout`, () =>
+      HttpResponse.json({
+        seq: 1,
+        venueSeq: 1,
+        layoutJson: JSON.stringify({ version: 1, sections: [section], rowsBySection: { s1: [{ ...row, name: "" }] } }),
+      }),
+    ),
+  );
+  render(<SeatmapStudio venueSeq={1} />);
+  const problem = await screen.findByText("A구역: 이름 없는 줄 1개");
+  expect(problem.closest(".rounded-xl")).not.toBeNull();
 });
