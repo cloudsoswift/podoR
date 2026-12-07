@@ -9,11 +9,12 @@ import {
   findSeatsOutside,
   findUnnamedRows,
 } from "@/components/seatmap/core/layoutValidation";
-import { rowSeats, scaleRow, seatKey, setRowArc } from "@/components/seatmap/core/rowGeometry";
+import { rowLabelAnchor, rowSeats, scaleRow, seatKey, setRowArc } from "@/components/seatmap/core/rowGeometry";
 import { RowSeat, SeatRow } from "@/components/seatmap/core/seatTypes";
 import { BackgroundImage, Point } from "@/components/seatmap/core/types";
 import { PanZoom } from "@/components/seatmap/core/usePanZoom";
 import { CLICK_SLOP } from "@/components/seatmap/core/viewport";
+import { PROBLEM_COLORS } from "@/components/seatmap/core/problemColors";
 import BackgroundLayer from "./BackgroundLayer";
 import { RowEditorAction, RowEditorState } from "./rowEditorReducer";
 import {
@@ -29,9 +30,12 @@ interface Props {
   state: RowEditorState;
   dispatch: React.Dispatch<RowEditorAction>;
   background?: BackgroundImage | null; // 섹션 에디터의 밑그림(읽기 전용)
+  highlightRowId?: string | null; // 패널의 이름 칸에 포커스·마우스가 간 줄
 }
 
 type Drag =
+  // 줄을 눌렀지만 아직 slop 을 넘지 않았다(클릭이면 움직이지 않는다).
+  | { kind: "move-pending"; ids: string[]; start: Point; clickedId: string }
   | { kind: "move"; ids: string[]; last: Point }
   // Ctrl+드래그: 실제로 움직이기 시작할 때 복제한다(Ctrl+클릭만으로는 복제하지 않음).
   | { kind: "duplicate-pending"; ids: string[]; start: Point }
@@ -44,10 +48,14 @@ type Drag =
 
 type Invalid = "overlap" | "outside" | "duplicate";
 
-const RED = "#ef4444";
+// 패널 목록에서 가리킨 줄. 선택 줄(#4f46e5)과 구분되는 색.
+const HIGHLIGHT = "#0ea5e9";
+
+// 줄 이름 라벨은 좌석이 화면에서 이 반지름(px) 이상일 때만 보인다(축소 상태에서 글자가 뭉치지 않게).
+export const ROW_LABEL_MIN_SCREEN_R = 6;
 
 /** 줄 단위 좌석 캔버스. 줄 모드는 줄 선택·이동·복제, 좌석 모드는 좌석 사용 여부 표시. */
-export default function RowCanvas({ pz, state, dispatch, background }: Props) {
+export default function RowCanvas({ pz, state, dispatch, background, highlightRowId = null }: Props) {
   const { svgRef, view, viewRef, toContent } = pz;
   const dragRef = useRef<Drag | null>(null);
   const [marquee, setMarquee] = useState<{ a: Point; b: Point } | null>(null);
@@ -123,7 +131,7 @@ export default function RowCanvas({ pz, state, dispatch, background }: Props) {
     }
     const ids = selectedRows.has(rowId) ? state.selectedRowIds : [rowId];
     if (!selectedRows.has(rowId)) dispatch({ type: "SELECT_ROWS", ids: [rowId] });
-    dragRef.current = { kind: "move", ids, last: p };
+    dragRef.current = { kind: "move-pending", ids, start: p, clickedId: rowId };
   }
 
   function beginHandleDrag(e: React.PointerEvent, drag: Drag) {
@@ -139,7 +147,11 @@ export default function RowCanvas({ pz, state, dispatch, background }: Props) {
     if (!drag) return;
     const cur = toContent(e);
     const slop = CLICK_SLOP / viewRef.current.z;
-    if (drag.kind === "duplicate-pending") {
+    if (drag.kind === "move-pending") {
+      if (Math.hypot(cur.x - drag.start.x, cur.y - drag.start.y) <= slop) return;
+      dispatch({ type: "MOVE_ROWS", ids: drag.ids, dx: cur.x - drag.start.x, dy: cur.y - drag.start.y });
+      dragRef.current = { kind: "move", ids: drag.ids, last: cur };
+    } else if (drag.kind === "duplicate-pending") {
       if (Math.hypot(cur.x - drag.start.x, cur.y - drag.start.y) <= slop) return;
       const newIds = drag.ids.map(() => genId());
       dispatch({
@@ -195,6 +207,9 @@ export default function RowCanvas({ pz, state, dispatch, background }: Props) {
       } else {
         dispatch({ type: "SELECT_ROWS", ids: [] });
       }
+    } else if (drag.kind === "move-pending" && drag.ids.length > 1) {
+      // 여러 줄 선택 중 한 줄을 (끌지 않고) 클릭하면 그 줄만 선택한다.
+      dispatch({ type: "SELECT_ROWS", ids: [drag.clickedId] });
     } else if (drag.kind === "seat-click" && !drag.moved) {
       dispatch({ type: "TOGGLE_SEAT", key: drag.key });
     }
@@ -315,24 +330,28 @@ export default function RowCanvas({ pz, state, dispatch, background }: Props) {
       {rows.map((row) => {
         const rowSelected = mode === "row" && selectedRows.has(row.id);
         const rowUnnamed = unnamed.has(row.id);
+        const highlighted = row.id === highlightRowId;
         return (
           <g
             key={row.id}
             data-row-id={row.id}
             data-selected={rowSelected ? "true" : "false"}
             data-unnamed={rowUnnamed ? "true" : "false"}
+            data-highlighted={highlighted ? "true" : undefined}
           >
             {rowSeats(row).map((s) => {
               const key = seatKey(s.rowId, s.index);
               const invalid = invalidOf(key);
-              const fill = invalid === "overlap" ? RED : s.available ? section.color : "#f3f4f6";
+              const fill = invalid === "overlap" ? PROBLEM_COLORS.overlap : s.available ? section.color : "#f3f4f6";
               const stroke =
                 invalid === "outside" || invalid === "duplicate"
-                  ? RED
-                  : selectedSeats.has(key)
+                  ? PROBLEM_COLORS[invalid]
+                  : highlighted
+                    ? HIGHLIGHT
+                    : selectedSeats.has(key)
                     ? "#111827"
                     : rowUnnamed
-                      ? "#f59e0b"
+                      ? PROBLEM_COLORS.unnamed
                       : rowSelected
                         ? "#4f46e5"
                         : s.available
@@ -348,11 +367,14 @@ export default function RowCanvas({ pz, state, dispatch, background }: Props) {
                     fill={fill}
                     fillOpacity={s.available ? 0.9 : 1}
                     stroke={stroke}
-                    strokeWidth={s.r * (emphasized ? 0.3 : 0.16)}
+                    strokeWidth={s.r * (highlighted ? 0.45 : emphasized ? 0.3 : 0.16)}
                   />
                 </g>
               );
             })}
+            {!rowUnnamed && row.seatRadius * view.z >= ROW_LABEL_MIN_SCREEN_R && (
+              <RowLabel row={row} />
+            )}
           </g>
         );
       })}
@@ -373,5 +395,23 @@ export default function RowCanvas({ pz, state, dispatch, background }: Props) {
         />
       )}
     </MapCanvas>
+  );
+}
+
+function RowLabel({ row }: { row: SeatRow }) {
+  const p = rowLabelAnchor(row);
+  return (
+    <text
+      data-row-label={row.id}
+      x={p.x}
+      y={p.y}
+      fontSize={row.seatRadius * 1.2}
+      textAnchor="middle"
+      dominantBaseline="central"
+      fill="#6b7280"
+      style={{ pointerEvents: "none" }}
+    >
+      {row.name.trim()}
+    </text>
   );
 }

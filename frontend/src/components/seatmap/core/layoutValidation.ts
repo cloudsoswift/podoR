@@ -2,6 +2,7 @@ import { rowSeats, seatKey } from "./rowGeometry";
 import { RowSeat, SeatRow } from "./seatTypes";
 import { flattenSection, pointInPolygon } from "./seatGeometry";
 import { Point, Section } from "./types";
+import { ProblemKind } from "./problemColors";
 
 // 맞닿음을 겹침으로 보지 않기 위한 허용 오차(콘텐츠 단위).
 export const OVERLAP_EPS = 0.01;
@@ -175,9 +176,16 @@ export function findSectionOverlaps(sections: Section[]): Set<string> {
   return out;
 }
 
+/** 저장을 막는 사유 하나. 섹션 겹침은 여러 섹션에 걸치므로 sectionId 가 없다. */
+export interface LayoutProblem {
+  kind: ProblemKind;
+  message: string;
+  sectionId?: string;
+}
+
 /** 저장을 막는 사유. 없으면 []. 삭제된 섹션(sections 에 없는 id)의 줄은 무시한다. */
-export function validateLayout(sections: Section[], rowsBySection: Record<string, SeatRow[]>): string[] {
-  const out: string[] = [];
+export function validateLayout(sections: Section[], rowsBySection: Record<string, SeatRow[]>): LayoutProblem[] {
+  const out: LayoutProblem[] = [];
   for (const sec of sections) {
     const rows = rowsBySection[sec.id] ?? [];
     const seats = rows.flatMap(rowSeats);
@@ -186,15 +194,19 @@ export function validateLayout(sections: Section[], rowsBySection: Record<string
     const duplicates = findDuplicateSeatNumbers(rows).size;
     const overlaps = findSeatOverlaps(seats).size;
     const outside = findSeatsOutside(sec, seats).size;
-    if (unnamed) out.push(`${sec.name}: 이름 없는 줄 ${unnamed}개`);
-    if (tooLong) out.push(`${sec.name}: 줄 이름이 ${MAX_ROW_NAME_LENGTH}자를 넘는 줄 ${tooLong}개`);
-    if (duplicates) out.push(`${sec.name}: 줄 이름·번호 중복 ${duplicates}석`);
-    if (overlaps) out.push(`${sec.name}: 겹친 좌석 ${overlaps}석`);
-    if (outside) out.push(`${sec.name}: 섹션 밖 좌석 ${outside}석`);
+    const add = (kind: ProblemKind, message: string) => out.push({ kind, sectionId: sec.id, message });
+    if (unnamed) add("unnamed", `${sec.name}: 이름 없는 줄 ${unnamed}개`);
+    if (tooLong) add("tooLong", `${sec.name}: 줄 이름이 ${MAX_ROW_NAME_LENGTH}자를 넘는 줄 ${tooLong}개`);
+    if (duplicates) add("duplicate", `${sec.name}: 줄 이름·번호 중복 ${duplicates}석`);
+    if (overlaps) add("overlap", `${sec.name}: 겹친 좌석 ${overlaps}석`);
+    if (outside) add("outside", `${sec.name}: 섹션 밖 좌석 ${outside}석`);
   }
   const overlapping = findSectionOverlaps(sections);
   if (overlapping.size) {
-    out.push(`겹친 섹션: ${sections.filter((s) => overlapping.has(s.id)).map((s) => s.name).join(", ")}`);
+    out.push({
+      kind: "sectionOverlap",
+      message: `겹친 섹션: ${sections.filter((s) => overlapping.has(s.id)).map((s) => s.name).join(", ")}`,
+    });
   }
   return out;
 }

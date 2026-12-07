@@ -6,6 +6,8 @@ import { BackgroundImage, Section } from "@/components/seatmap/core/types";
 import EditorCanvas from "./EditorCanvas";
 import EditorToolbar from "./EditorToolbar";
 import JsonPanel from "./JsonPanel";
+import LayoutProblemsPanel from "./LayoutProblemsPanel";
+import { LayoutProblem } from "@/components/seatmap/core/layoutValidation";
 
 interface Props {
   // 로드된 저장 섹션을 주입해 복원한다(통합 화면에서 전달).
@@ -20,6 +22,8 @@ interface Props {
   onSectionMove?: (id: string, dx: number, dy: number) => void;
   // false 면 키보드 단축키를 받지 않는다(줄 에디터가 열려 이 화면이 숨겨진 동안).
   keyboardEnabled?: boolean;
+  // 저장을 막는 사유. 캔버스 왼쪽 위 패널에 보여 준다.
+  problems?: LayoutProblem[];
 }
 
 export default function SectionEditor({
@@ -29,6 +33,7 @@ export default function SectionEditor({
   onBackgroundChange,
   onSectionMove,
   keyboardEnabled = true,
+  problems = [],
 }: Props) {
   const [state, rawDispatch] = useReducer(editorReducer, initialState);
 
@@ -83,8 +88,9 @@ export default function SectionEditor({
       />
       <div className="flex min-h-0 flex-1">
         <div className="min-w-0 flex-1 overflow-hidden p-4">
-          <div className="h-full w-full overflow-hidden rounded-xl border border-gray-200 shadow-sm">
+          <div className="relative h-full w-full overflow-hidden rounded-xl border border-gray-200 shadow-sm">
             <EditorCanvas state={state} dispatch={dispatch} />
+            <LayoutProblemsPanel problems={problems} />
           </div>
         </div>
         <aside className="w-80 shrink-0 border-l border-gray-200 bg-gray-50">

@@ -1,6 +1,6 @@
 "use client";
 
-import { useEffect, useMemo, useReducer } from "react";
+import { useEffect, useMemo, useReducer, useState } from "react";
 import { genId } from "@/components/seatmap/core/geometry";
 import { boundsOf, flattenSection } from "@/components/seatmap/core/seatGeometry";
 import { SeatRow } from "@/components/seatmap/core/seatTypes";
@@ -11,6 +11,8 @@ import RowCanvas from "./RowCanvas";
 import { createRowEditorState, rowEditorReducer } from "./rowEditorReducer";
 import RowPanel from "./RowPanel";
 import RowToolbar from "./RowToolbar";
+import LayoutProblemsPanel from "./LayoutProblemsPanel";
+import { LayoutProblem } from "@/components/seatmap/core/layoutValidation";
 
 interface Props {
   section: Section;
@@ -22,15 +24,26 @@ interface Props {
   onExit?: (rows: SeatRow[]) => void;
   // 줄이 바뀔 때마다 알린다(상단 저장 바가 편집 중에도 최신 줄로 검증·저장하도록). 참조가 안정적이어야 한다.
   onRowsChange?: (rows: SeatRow[]) => void;
+  // 저장을 막는 사유(공연장 전체). 캔버스 왼쪽 위 패널에 보여 준다.
+  problems?: LayoutProblem[];
 }
 
 /** 줄 단위 좌석 에디터: 툴바 + 캔버스 + 줄 패널. 섹션 영역에 맞춘 화면으로 시작한다. */
-export default function RowEditor({ section, initialRows, background, onExit, onRowsChange }: Props) {
+export default function RowEditor({
+  section,
+  initialRows,
+  background,
+  onExit,
+  onRowsChange,
+  problems = [],
+}: Props) {
   const [state, dispatch] = useReducer(rowEditorReducer, undefined, () =>
     createRowEditorState(section, initialRows ?? []),
   );
   const initialView = useMemo(() => fitView(boundsOf(flattenSection(section))), [section]);
   const pz = usePanZoom(initialView);
+  // 패널의 이름 칸에 포커스·마우스가 간 줄(캔버스에서 강조).
+  const [highlightRowId, setHighlightRowId] = useState<string | null>(null);
   const { viewRef } = pz;
 
   useEffect(() => {
@@ -81,12 +94,19 @@ export default function RowEditor({ section, initialRows, background, onExit, on
       />
       <div className="flex min-h-0 flex-1">
         <div className="min-w-0 flex-1 overflow-hidden p-4">
-          <div className="h-full w-full overflow-hidden rounded-xl border border-gray-200 shadow-sm">
-            <RowCanvas pz={pz} state={state} dispatch={dispatch} background={background} />
+          <div className="relative h-full w-full overflow-hidden rounded-xl border border-gray-200 shadow-sm">
+            <RowCanvas
+              pz={pz}
+              state={state}
+              dispatch={dispatch}
+              background={background}
+              highlightRowId={highlightRowId}
+            />
+            <LayoutProblemsPanel problems={problems} />
           </div>
         </div>
         <aside className="w-80 shrink-0 border-l border-gray-200 bg-gray-50">
-          <RowPanel state={state} dispatch={dispatch} />
+          <RowPanel state={state} dispatch={dispatch} onHighlightRow={setHighlightRowId} />
         </aside>
       </div>
     </div>

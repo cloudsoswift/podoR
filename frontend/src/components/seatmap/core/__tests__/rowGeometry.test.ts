@@ -1,4 +1,6 @@
 import {
+  rowLabelAnchor,
+  sortRowsByScreen,
   DEFAULT_SEAT_RADIUS,
   MAX_SEAT_RADIUS,
   newRow,
@@ -106,4 +108,26 @@ test("translateRows: 지정한 줄만 이동, null 이면 전부", () => {
   ]);
   expect(translateRows(rows, null, 1, 1)[0].center).toEqual({ x: 101, y: 101 });
   expect(seatKey("r2", 3)).toBe("r2#3");
+});
+
+test("sortRowsByScreen: 위→아래, 같은 높이면 왼쪽부터", () => {
+  const a = newRow("a", 3, { x: 100, y: 200 });
+  const b = newRow("b", 3, { x: 300, y: 100 });
+  const c = newRow("c", 3, { x: 100, y: 100.5 });
+  const rows = [a, b, c];
+  expect(sortRowsByScreen(rows).map((r) => r.id)).toEqual(["c", "b", "a"]);
+  expect(rows.map((r) => r.id)).toEqual(["a", "b", "c"]);
+});
+
+test("rowLabelAnchor: 화면상 왼쪽 끝 좌석에서 줄 바깥으로 한 칸", () => {
+  const row = newRow("r", 3, { x: 100, y: 100 }); // 간격 20, 좌석 x 80·100·120
+  const near = (p: { x: number; y: number }, x: number, y: number) => {
+    expect(p.x).toBeCloseTo(x);
+    expect(p.y).toBeCloseTo(y);
+  };
+  near(rowLabelAnchor(row), 60, 100);
+  near(rowLabelAnchor({ ...row, rotation: 180 }), 60, 100);
+  // 세로 줄: x 가 같으면 위쪽(y 가 작은) 끝 기준.
+  near(rowLabelAnchor({ ...row, rotation: 90 }), 100, 60);
+  near(rowLabelAnchor(newRow("one", 1, { x: 100, y: 100 })), 80, 100);
 });

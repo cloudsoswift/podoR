@@ -1,4 +1,4 @@
-import { fireEvent, render, screen } from "@testing-library/react";
+import { fireEvent, render, screen, waitFor } from "@testing-library/react";
 import userEvent from "@testing-library/user-event";
 import { newRow } from "@/components/seatmap/core/rowGeometry";
 import { SeatRow } from "@/components/seatmap/core/seatTypes";
@@ -35,8 +35,14 @@ function setup(initialRows?: SeatRow[], onExit = jest.fn()) {
     return [Number(c.getAttribute("cx")), Number(c.getAttribute("cy"))] as const;
   };
   const circles = () => utils.container.querySelectorAll("[data-seat-key] circle");
+  // 줄의 첫 좌석을 클릭한다.
+  const clickRow = (rowId: string) => {
+    const at = toScreen(...seatAt(`${rowId}#0`));
+    fireEvent.pointerDown(svg, { ...at, button: 0 });
+    fireEvent.pointerUp(svg, at);
+  };
   const rowIds = () => [...utils.container.querySelectorAll("[data-row-id]")].map((g) => g.getAttribute("data-row-id")!);
-  return { ...utils, user, svg, toScreen, seatAt, circles, rowIds, onExit };
+  return { ...utils, user, svg, toScreen, seatAt, circles, rowIds, onExit, clickRow };
 }
 
 test("줄 추가 → 패널에 줄 입력칸, 요약 갱신", async () => {
@@ -170,4 +176,144 @@ test("줄 이름 입력은 10자까지", async () => {
   const name = screen.getByLabelText("줄 이름");
   await user.type(name, "123456789012");
   expect(name).toHaveValue("1234567890");
+});
+
+const named = (id: string, y: number, name: string) => ({ ...newRow(id, 3, { x: 100, y }), name });
+
+test("이름 없는 줄을 클릭하면 줄 이름 칸에 포커스", async () => {
+  const { clickRow } = setup([named("r1", 100, "")]);
+  clickRow("r1");
+  await waitFor(() => expect(screen.getByLabelText("줄 이름")).toHaveFocus());
+});
+
+test("이름 있는 줄을 클릭하면 포커스를 옮기지 않아 Delete 로 지울 수 있다", async () => {
+  const { user, clickRow, rowIds } = setup([named("r1", 100, "A")]);
+  clickRow("r1");
+  expect(document.body).toHaveFocus();
+  await user.keyboard("{Delete}");
+  expect(rowIds()).toHaveLength(0);
+});
+
+test("Enter: 화면 순서상 다음 줄을 선택하고 이름 칸에 포커스", async () => {
+  // 배열 순서와 화면 순서가 다르다(r2 가 위).
+  const { user, clickRow } = setup([named("r1", 200, "B"), named("r2", 100, "A")]);
+  clickRow("r2");
+  await user.click(screen.getByLabelText("줄 이름"));
+  await user.keyboard("{Enter}");
+  expect(screen.getByLabelText("줄 이름")).toHaveValue("B");
+  expect(screen.getByLabelText("줄 이름")).toHaveFocus();
+});
+
+test("Enter: 마지막 줄이면 그대로", async () => {
+  const { user, clickRow } = setup([named("r1", 100, "A"), named("r2", 200, "B")]);
+  clickRow("r2");
+  await user.click(screen.getByLabelText("줄 이름"));
+  await user.keyboard("{Enter}");
+  expect(screen.getByLabelText("줄 이름")).toHaveValue("B");
+});
+
+test("IME 조합 중 Enter 는 다음 줄로 넘어가지 않는다", () => {
+  const { clickRow } = setup([named("r1", 100, "A"), named("r2", 200, "B")]);
+  clickRow("r1");
+  fireEvent.keyDown(screen.getByLabelText("줄 이름"), { key: "Enter", isComposing: true });
+  expect(screen.getByLabelText("줄 이름")).toHaveValue("A");
+});
+
+test("Esc: 이름 칸에서 포커스만 빠지고 선택은 유지, 이어서 Delete 로 삭제", async () => {
+  const { user, clickRow, rowIds } = setup([named("r1", 100, "")]);
+  clickRow("r1");
+  await waitFor(() => expect(screen.getByLabelText("줄 이름")).toHaveFocus());
+  await user.keyboard("{Escape}");
+  expect(screen.getByLabelText("줄 이름")).not.toHaveFocus();
+  await user.keyboard("{Delete}");
+  expect(rowIds()).toHaveLength(0);
+});
+
+/** 콘텐츠 좌표 (50,50)–(150,250) 마퀴로 줄을 고른다. */
+function marqueeAll(svg: SVGSVGElement, toScreen: (x: number, y: number) => object) {
+  fireEvent.pointerDown(svg, { ...toScreen(50, 50), button: 0 });
+  fireEvent.pointerMove(svg, { ...toScreen(150, 250), buttons: 1 });
+  fireEvent.pointerUp(svg, toScreen(150, 250));
+}
+const listInputs = () => screen.getAllByLabelText(/^줄 이름 \d+$/) as HTMLInputElement[];
+const threeRows = () => [named("r1", 200, "B"), named("r2", 100, ""), named("r3", 150, "C")];
+
+test("여러 줄을 선택하면 화면 위→아래 순서로 이름 칸 목록", () => {
+  const { svg, toScreen } = setup(threeRows());
+  marqueeAll(svg, toScreen);
+  expect(listInputs().map((i) => i.getAttribute("aria-label"))).toEqual(["줄 이름 1", "줄 이름 2", "줄 이름 3"]);
+  expect(listInputs().map((i) => i.value)).toEqual(["", "C", "B"]);
+});
+
+test("목록 칸에 입력하면 그 줄 이름이 바뀐다", async () => {
+  const { user, svg, toScreen, container } = setup(threeRows());
+  marqueeAll(svg, toScreen);
+  await user.type(screen.getByLabelText("줄 이름 1"), "A");
+  expect(container.querySelector('[data-row-id="r2"]')).toHaveAttribute("data-unnamed", "false");
+});
+
+test("목록 칸 Enter 는 다음 칸으로, 마지막 칸은 포커스를 뺀다, 조합 중 Enter 는 무시", async () => {
+  const { user, svg, toScreen } = setup(threeRows());
+  marqueeAll(svg, toScreen);
+  await user.click(screen.getByLabelText("줄 이름 1"));
+  fireEvent.keyDown(screen.getByLabelText("줄 이름 1"), { key: "Enter", isComposing: true });
+  expect(screen.getByLabelText("줄 이름 1")).toHaveFocus();
+  await user.keyboard("{Enter}");
+  expect(screen.getByLabelText("줄 이름 2")).toHaveFocus();
+  await user.keyboard("{Enter}{Enter}");
+  expect(document.body).toHaveFocus();
+});
+
+test("목록 칸에 포커스·마우스가 가면 그 줄을 캔버스에서 강조", () => {
+  const { svg, toScreen, container } = setup(threeRows());
+  marqueeAll(svg, toScreen);
+  const r3 = () => container.querySelector('[data-row-id="r3"]');
+  fireEvent.focus(screen.getByLabelText("줄 이름 2"));
+  expect(r3()).toHaveAttribute("data-highlighted", "true");
+  fireEvent.blur(screen.getByLabelText("줄 이름 2"));
+  expect(r3()).not.toHaveAttribute("data-highlighted", "true");
+  fireEvent.mouseEnter(screen.getByLabelText("줄 이름 2"));
+  expect(r3()).toHaveAttribute("data-highlighted", "true");
+  fireEvent.mouseLeave(screen.getByLabelText("줄 이름 2"));
+  expect(r3()).not.toHaveAttribute("data-highlighted", "true");
+});
+
+test("다른 칸 위를 마우스가 지나가도 포커스한 칸의 줄 강조로 돌아온다", () => {
+  const { svg, toScreen, container } = setup(threeRows());
+  marqueeAll(svg, toScreen);
+  fireEvent.focus(screen.getByLabelText("줄 이름 2"));
+  fireEvent.mouseEnter(screen.getByLabelText("줄 이름 1"));
+  expect(container.querySelector('[data-row-id="r2"]')).toHaveAttribute("data-highlighted", "true");
+  fireEvent.mouseLeave(screen.getByLabelText("줄 이름 1"));
+  expect(container.querySelector('[data-row-id="r3"]')).toHaveAttribute("data-highlighted", "true");
+});
+
+test("브라우저가 pointerdown 뒤 mousedown 으로 포커스를 빼도, 이름 없는 줄 클릭 후 이름 칸에 포커스", async () => {
+  const { svg, toScreen, seatAt } = setup([named("r1", 100, "")]);
+  const at = toScreen(...seatAt("r1#0"));
+  fireEvent.pointerDown(svg, { ...at, button: 0 });
+  // 실제 브라우저: 이어지는 mousedown 의 기본 동작이 포커스를 body 로 돌린다.
+  (document.activeElement as HTMLElement | null)?.blur();
+  fireEvent.pointerUp(svg, at);
+  await waitFor(() => expect(screen.getByLabelText("줄 이름")).toHaveFocus());
+});
+
+test("Safari 조합 확정 Enter(keyCode 229)는 다음 줄·칸으로 넘어가지 않는다", () => {
+  const { clickRow, svg, toScreen } = setup([named("r1", 100, "A"), named("r2", 200, "B")]);
+  clickRow("r1");
+  fireEvent.keyDown(screen.getByLabelText("줄 이름"), { key: "Enter", keyCode: 229 });
+  expect(screen.getByLabelText("줄 이름")).toHaveValue("A");
+  marqueeAll(svg, toScreen);
+  screen.getByLabelText("줄 이름 1").focus();
+  fireEvent.keyDown(screen.getByLabelText("줄 이름 1"), { key: "Enter", keyCode: 229 });
+  expect(screen.getByLabelText("줄 이름 1")).toHaveFocus();
+});
+
+test("강조 줄은 선택 줄과 다른 색으로 그린다", () => {
+  const { svg, toScreen, container } = setup(threeRows());
+  marqueeAll(svg, toScreen);
+  fireEvent.focus(screen.getByLabelText("줄 이름 2"));
+  const stroke = (id: string) => container.querySelector(`[data-seat-key="${id}#0"] circle`)!.getAttribute("stroke");
+  expect(stroke("r1")).toBe("#4f46e5");
+  expect(stroke("r3")).not.toBe("#4f46e5");
 });
