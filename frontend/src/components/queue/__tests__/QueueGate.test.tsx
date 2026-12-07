@@ -81,17 +81,17 @@ afterEach(() => {
   jest.useRealTimers();
 });
 
-test("입장권이 있으면 children 과 남은 입장 시간을 보여주고 더 폴링하지 않는다", async () => {
+test("입장권이 있으면 children 과 남은 좌석 선택 시간을 보여주고 더 폴링하지 않는다", async () => {
   mockedEnter.mockResolvedValue(admitted(12 * 60_000 + 34_000));
 
   renderGate();
   await flush();
 
   expect(screen.getByText("좌석 화면")).toBeInTheDocument();
-  expect(screen.getByText("입장 시간 12:34 남음")).toBeInTheDocument();
+  expect(screen.getByText("좌석 선택 시간 12:34 남음")).toBeInTheDocument();
 
   await advance(10_000);
-  expect(screen.getByText("입장 시간 12:24 남음")).toBeInTheDocument();
+  expect(screen.getByText("좌석 선택 시간 12:24 남음")).toBeInTheDocument();
   expect(mockedEnter).toHaveBeenCalledTimes(1);
 });
 
@@ -165,8 +165,8 @@ test("오픈이 한 달 뒤여도 setTimeout 상한을 넘겨 즉시 재요청�
   expect(mockedEnter).toHaveBeenCalledTimes(1);
 });
 
-test("입장 시간이 끝나면 children 을 내리고 다시 줄을 선다", async () => {
-  mockedEnter.mockResolvedValueOnce(admitted(3000)).mockResolvedValueOnce(waiting(1));
+test("좌석 선택 시간이 끝나면 children 을 내리고 만료 안내를 보여주며, 다시 줄을 서지 않고 입장권을 반납한다", async () => {
+  mockedEnter.mockResolvedValue(admitted(3000));
 
   renderGate();
   await flush();
@@ -175,8 +175,24 @@ test("입장 시간이 끝나면 children 을 내리고 다시 줄을 선다", a
   await advance(3000);
 
   expect(screen.queryByText("좌석 화면")).not.toBeInTheDocument();
-  expect(screen.getByText("1번")).toBeInTheDocument();
-  expect(mockedEnter).toHaveBeenCalledTimes(2);
+  expect(screen.getByText("좌석 선택 시간이 만료되었습니다")).toBeInTheDocument();
+  expect(screen.getByText("처음부터 다시 예매해 주세요.")).toBeInTheDocument();
+  expect(mockedLeave).toHaveBeenCalledWith("E1");
+
+  await advance(60_000);
+  expect(mockedEnter).toHaveBeenCalledTimes(1);
+});
+
+test("만료 안내의 확인을 누르면 공연 상세로 이동한다", async () => {
+  mockedEnter.mockResolvedValue(admitted(3000));
+  const user = userEvent.setup({ advanceTimers: jest.advanceTimersByTime });
+
+  renderGate();
+  await flush();
+  await advance(3000);
+  await user.click(screen.getByRole("button", { name: "확인" }));
+
+  expect(mockPush).toHaveBeenCalledWith("/events/E1");
 });
 
 test("최초 입장 요청이 실패하면(404 등) 오류 화면을 보여준다", async () => {
@@ -210,8 +226,8 @@ test("좌측 상단 뒤로가기를 누르면 이벤트 상세로 이동한다",
 });
 
 describe("입장권 상실(403) 수신", () => {
-  test("같은 이벤트의 403 알림이면 children 을 내리고 다시 줄을 선다", async () => {
-    mockedEnter.mockResolvedValueOnce(admitted()).mockResolvedValueOnce(waiting(7));
+  test("같은 이벤트의 403 알림이면 children 을 내리고 만료 안내를 보여준다(다시 줄을 서지 않는다)", async () => {
+    mockedEnter.mockResolvedValue(admitted());
 
     renderGate();
     await flush();
@@ -224,8 +240,8 @@ describe("입장권 상실(403) 수신", () => {
 
     // children 이 내려가므로 좌석 폴링의 403 반복도 함께 멈춘다
     expect(screen.queryByText("좌석 화면")).not.toBeInTheDocument();
-    expect(screen.getByText("7번")).toBeInTheDocument();
-    expect(mockedEnter).toHaveBeenCalledTimes(2);
+    expect(screen.getByText("좌석 선택 시간이 만료되었습니다")).toBeInTheDocument();
+    expect(mockedEnter).toHaveBeenCalledTimes(1);
   });
 
   test("다른 이벤트의 403 알림은 무시한다", async () => {

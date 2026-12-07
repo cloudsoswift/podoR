@@ -19,7 +19,7 @@ export function PassTimer({ expiresAt }: { expiresAt: string }) {
   // fixed 가 아니라 페이지 흐름 안에 둔다 — sticky 헤더 뒤로 가려지는 문제를 피한다.
   return (
     <p className="mb-3 rounded-lg bg-indigo-50 px-3 py-2 text-sm text-indigo-700">
-      입장 시간 {formatCountdown(new Date(expiresAt).getTime() - now)} 남음
+      좌석 선택 시간 {formatCountdown(new Date(expiresAt).getTime() - now)} 남음
     </p>
   );
 }
