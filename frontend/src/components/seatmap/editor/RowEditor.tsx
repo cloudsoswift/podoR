@@ -51,12 +51,14 @@ export default function RowEditor({
   }, [state.rows, onRowsChange]);
 
   // Ctrl+D 복제 / Delete 삭제(좌석 모드는 사용 안 함) / Esc 선택 해제.
-  // Ctrl+D 는 입력칸에서도 처리한다(이름 입력 후 바로 복제, 북마크 창 방지). 나머지는 입력칸에서 무시한다.
+  // Ctrl+D 는 단일 줄 이름 칸에서도 처리한다(이름 입력 후 바로 복제, 북마크 창 방지).
+  // 여러 줄 이름 목록 칸에서는 복제하지 않는다(한 줄을 잡고 늘리는 쪽이 의도한 흐름). 나머지는 입력칸에서 무시한다.
   useEffect(() => {
     function onKeyDown(e: KeyboardEvent) {
       const rowMode = state.mode === "row";
       if ((e.ctrlKey || e.metaKey) && e.key.toLowerCase() === "d") {
         e.preventDefault(); // 브라우저 북마크 단축키
+        if ((e.target as HTMLElement).hasAttribute?.("data-row-name-list")) return;
         if (e.repeat || !rowMode || state.selectedRowIds.length === 0) return;
         const first = state.rows.find((r) => r.id === state.selectedRowIds[0]);
         dispatch({

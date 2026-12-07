@@ -106,6 +106,10 @@ function RowNameList({
   useEffect(() => () => onHighlightRow?.(null), [onHighlightRow]);
 
   function handleKeyDown(e: React.KeyboardEvent<HTMLInputElement>, i: number) {
+    if (e.key === "Escape") {
+      e.currentTarget.blur();
+      return;
+    }
     if (e.key !== "Enter" || isImeEnter(e)) return;
     const next = inputs.current[i + 1];
     if (next) next.focus();
@@ -122,6 +126,7 @@ function RowNameList({
             inputs.current[i] = el;
           }}
           aria-label={`줄 이름 ${i + 1}`}
+          data-row-name-list=""
           maxLength={MAX_ROW_NAME_LENGTH}
           value={r.name}
           placeholder={`${i + 1}번째 줄`}

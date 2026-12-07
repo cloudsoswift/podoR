@@ -264,6 +264,24 @@ test("목록 칸 Enter 는 다음 칸으로, 마지막 칸은 포커스를 뺀�
   expect(document.body).toHaveFocus();
 });
 
+test("목록 칸 Esc 는 포커스만 빼고 선택은 유지", async () => {
+  const { user, svg, toScreen } = setup(threeRows());
+  marqueeAll(svg, toScreen);
+  await user.click(screen.getByLabelText("줄 이름 2"));
+  await user.keyboard("{Escape}");
+  expect(document.body).toHaveFocus();
+  expect(listInputs()).toHaveLength(3);
+});
+
+test("목록 칸에서 Ctrl+D 는 복제하지 않고 브라우저 기본 동작만 막는다", async () => {
+  const { user, svg, toScreen, rowIds } = setup(threeRows());
+  marqueeAll(svg, toScreen);
+  await user.click(screen.getByLabelText("줄 이름 1"));
+  const notPrevented = fireEvent.keyDown(screen.getByLabelText("줄 이름 1"), { key: "d", ctrlKey: true });
+  expect(notPrevented).toBe(false);
+  expect(rowIds()).toHaveLength(3);
+});
+
 test("목록 칸에 포커스·마우스가 가면 그 줄을 캔버스에서 강조", () => {
   const { svg, toScreen, container } = setup(threeRows());
   marqueeAll(svg, toScreen);
