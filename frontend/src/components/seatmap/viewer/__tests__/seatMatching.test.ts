@@ -1,7 +1,7 @@
 import { SeatViewSeat } from "@/lib/api/seatview";
 import { newRow, rowSeats } from "@/components/seatmap/core/rowGeometry";
 import { SeatRow } from "@/components/seatmap/core/seatTypes";
-import { matchSectionSeats, MatchedSeat, seatLabel, seatState } from "../seatMatching";
+import { matchSectionSeats, MatchedSeat, SEAT_COLORS, seatFill, seatLabel, seatState } from "../seatMatching";
 
 const row = (patch: Partial<SeatRow> = {}): SeatRow => ({
   ...newRow("r", 3, { x: 40, y: 20 }),
@@ -73,4 +73,13 @@ test("줄 이름의 앞뒤 공백은 빼고 매칭한다(저장 시와 같은 �
   const m = matchSectionSeats([row({ name: " A " })], [ev(1, "A", 1)]);
   expect(m[0].event?.eventSeatSeq).toBe(1);
   expect(m[0].row).toBe("A");
+});
+
+test("seatFill: 예매 가능은 등급 색(없으면 기본), 그 밖은 상태 색", () => {
+  expect(seatFill("available", "#e11d48")).toBe("#e11d48");
+  expect(seatFill("available", undefined)).toBe(SEAT_COLORS.available);
+  expect(seatFill("selected", "#e11d48")).toBe(SEAT_COLORS.selected);
+  expect(seatFill("held", "#e11d48")).toBe(SEAT_COLORS.held);
+  expect(seatFill("sold", "#e11d48")).toBe(SEAT_COLORS.sold);
+  expect(seatFill("unsold", "#e11d48")).toBe(SEAT_COLORS.unsold);
 });

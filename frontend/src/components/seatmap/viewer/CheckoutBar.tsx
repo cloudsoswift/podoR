@@ -30,7 +30,7 @@ export default function CheckoutBar({ seats, checkingOut, onRemove, onCheckout }
   return (
     <div className="fixed inset-x-0 bottom-0 z-40 border-t border-gray-200 bg-white">
       {open && (
-        <ul className="mx-auto max-h-60 max-w-3xl divide-y divide-gray-100 overflow-y-auto border-b border-gray-100 px-3">
+        <ul aria-label="선택 좌석" className="mx-auto max-h-60 max-w-3xl divide-y divide-gray-100 overflow-y-auto border-b border-gray-100 px-3">
           {sorted.map((s) => {
             const text = seatText(s);
             return (

@@ -10,7 +10,7 @@ import { Section } from "@/components/seatmap/core/types";
 import { usePanZoom } from "@/components/seatmap/core/usePanZoom";
 import { ensureMinSeatSize, fitView, VIEW_H, VIEW_W } from "@/components/seatmap/core/viewport";
 import { SeatViewSeat } from "@/lib/api/seatview";
-import { matchSectionSeats, SEAT_COLORS, seatLabel, seatState } from "./seatMatching";
+import { matchSectionSeats, seatFill, seatLabel, seatState } from "./seatMatching";
 import { useClickOrPan } from "@/components/seatmap/core/useClickOrPan";
 
 interface Props {
@@ -22,6 +22,10 @@ interface Props {
   held: Set<number>;
   selected: Set<number>;
   onToggle(eventSeatSeq: number): void;
+  // 등급 이름 → 색
+  gradeColors: Map<string, string>;
+  // 섹션 테두리 색(등급 기준)
+  sectionColor: string;
 }
 
 /** 2단계: 에디터에서 배치한 위치 그대로의 좌석 맵. 진입 시 섹션이 화면에 꽉 차게 맞춘다. */
@@ -32,6 +36,8 @@ export default function SeatMapView({
   held,
   selected,
   onToggle,
+  gradeColors,
+  sectionColor,
 }: Props) {
   const matched = useMemo(() => matchSectionSeats(rows, eventSeats), [rows, eventSeats]);
 
@@ -66,7 +72,7 @@ export default function SeatMapView({
 
   return (
     <MapCanvas pz={pz} cursor={pz.panning ? "grabbing" : "grab"} svgProps={svgProps}>
-      <SectionOutline section={section} />
+      <SectionOutline section={{ ...section, color: sectionColor }} />
       {matched.map((m) => {
         const state = seatState(m, held, selected);
         const isSelected = state === "selected";
@@ -78,7 +84,7 @@ export default function SeatMapView({
             x={m.seat.x}
             y={m.seat.y}
             r={r}
-            fill={SEAT_COLORS[state]}
+            fill={seatFill(state, event ? gradeColors.get(event.grade) : undefined)}
             stroke={isSelected ? "#1e1b4b" : "#ffffff"}
             strokeWidth={isSelected ? r * 0.45 : r * 0.16}
             label={seatLabel(m)}
