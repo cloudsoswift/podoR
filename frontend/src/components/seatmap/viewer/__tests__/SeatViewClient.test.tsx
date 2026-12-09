@@ -1,9 +1,10 @@
-import { act, fireEvent, render, screen, waitFor } from "@testing-library/react";
+import { act, fireEvent, render, screen, waitFor, within } from "@testing-library/react";
 import userEvent from "@testing-library/user-event";
 import { delay, http, HttpResponse } from "msw";
 import { server } from "@/mocks/server";
 import { BASE_URL } from "@/mocks/handlers";
-import { SeatViewSeat } from "@/lib/api/seatview";
+import { SeatViewGrade, SeatViewSeat } from "@/lib/api/seatview";
+import { MIXED_SECTION_COLOR } from "@/components/seatmap/core/gradeColors";
 import SeatViewClient from "../SeatViewClient";
 import { useSeatViewPolling } from "../useSeatViewPolling";
 
@@ -61,12 +62,13 @@ const seats = [seat(1, 1), seat(2, 2), seat(3, 3)];
 /** 훅 반환값 설정. refresh 는 호출 검증용 jest.fn. */
 function setupPolling(
   refresh = jest.fn(),
-  opts: { seats?: SeatViewSeat[]; heldSeats?: number[]; layoutJson?: string } = {},
+  opts: { seats?: SeatViewSeat[]; heldSeats?: number[]; layoutJson?: string; grades?: SeatViewGrade[] } = {},
 ) {
   mockedPolling.mockReturnValue({
     seats: opts.seats ?? seats,
     layoutJson: opts.layoutJson ?? layoutJson,
     heldSeats: opts.heldSeats ?? [],
+    grades: opts.grades ?? [{ name: "VIP", price: 10000, color: "#e11d48" }],
     loading: false,
     refresh,
   });
@@ -429,7 +431,9 @@ test("결제 바에서 선택 좌석 목록을 펼쳐 섹션 맵에서도 확인
 
   await user.click(toggle);
   expect(toggle).toHaveAttribute("aria-expanded", "true");
-  const items = screen.getAllByRole("listitem").map((li) => li.textContent);
+  const items = within(screen.getByRole("list", { name: "선택 좌석" }))
+    .getAllByRole("listitem")
+    .map((li) => li.textContent);
   // 섹션·행·번호 순으로 정렬된다.
   expect(items).toEqual([
     expect.stringContaining("A구역(VIP) - A열 - 1번"),
@@ -443,4 +447,108 @@ test("결제 바에서 선택 좌석 목록을 펼쳐 섹션 맵에서도 확인
   // 마지막 좌석을 빼면 결제 바가 사라진다.
   await user.click(screen.getByRole("button", { name: "A구역(VIP) - A열 - 2번 선택 취소" }));
   expect(screen.queryByRole("button", { name: "결제하기" })).not.toBeInTheDocument();
+});
+
+describe("등급 색", () => {
+  const VIP: SeatViewGrade = { name: "VIP", price: 150000, color: "#e11d48" };
+  const R: SeatViewGrade = { name: "R", price: 110000, color: "#7c3aed" };
+  const S: SeatViewGrade = { name: "S", price: 90000, color: "#0284c7" };
+  // A구역: 1·3 VIP, 2 R (혼합) / B구역: 1·2 R
+  const rect = (id: string, name: string, x: number) => ({
+    id,
+    name,
+    color: "#000000",
+    anchors: [anchor(`${id}1`, x, 0), anchor(`${id}2`, x + 100, 0), anchor(`${id}3`, x + 100, 40), anchor(`${id}4`, x, 40)],
+  });
+  const twoSections = JSON.stringify({
+    version: 1,
+    sections: [rect("s1", "A구역", 0), rect("s2", "B구역", 200)],
+    rowsBySection: { s1: [{ ...layoutRow, unavailable: [] }], s2: [{ ...layoutRow, id: "row-b", seatCount: 2, center: { x: 250, y: 20 }, unavailable: [] }] },
+  });
+  const gs = (seq: number, section: string, n: number, grade: string, price: number, status: SeatViewSeat["status"] = "AVAILABLE"): SeatViewSeat => ({
+    ...seat(seq, n, status),
+    section,
+    grade,
+    price,
+  });
+  const gradedSeats = [
+    gs(1, "A구역", 1, "VIP", 150000),
+    gs(2, "A구역", 2, "R", 110000),
+    gs(3, "A구역", 3, "VIP", 150000, "SOLD"),
+    gs(4, "B구역", 1, "R", 110000),
+    gs(5, "B구역", 2, "R", 110000),
+  ];
+
+  async function open(opts: Parameters<typeof setupPolling>[1] = {}) {
+    const user = userEvent.setup();
+    setupPolling(jest.fn(), { seats: gradedSeats, layoutJson: twoSections, grades: [VIP, R, S], ...opts });
+    stubQuota(0, 4);
+    const utils = render(<SeatViewClient eventId="E1" />);
+    await screen.findByText("현재 0 / 4");
+    return { ...utils, user };
+  }
+  const sectionEntry = (name: string) =>
+    screen.getAllByRole("button").find((b) => b.tagName === "BUTTON" && b.textContent?.startsWith(name))!;
+
+  test("예매 가능 좌석은 등급 색, 선택·선점·판매는 상태 색", async () => {
+    const { user } = await open({ heldSeats: [4] });
+    await user.click(sectionEntry("A구역"));
+    expect(seatButton("A열 1번 · VIP")).toHaveAttribute("fill", VIP.color);
+    expect(seatButton("A열 2번 · R")).toHaveAttribute("fill", R.color);
+    expect(seatButton("A열 3번 · VIP")).toHaveAttribute("fill", "#d1d5db");
+    await user.click(seatButton("A열 1번 · VIP"));
+    expect(seatButton("A열 1번 · VIP")).toHaveAttribute("fill", "#4f46e5");
+  });
+
+  test("한 등급 섹션은 그 등급 색, 혼합 섹션은 혼합색으로 섹션 맵을 그린다", async () => {
+    const { container } = await open();
+    const shapes = container.querySelectorAll("svg > g > g > path");
+    expect(shapes[0]).toHaveAttribute("fill", MIXED_SECTION_COLOR);
+    expect(shapes[1]).toHaveAttribute("fill", R.color);
+  });
+
+  test("혼합 섹션은 섹션 목록 이름 옆에 등급 색 점들을 붙인다", async () => {
+    await open();
+    const dots = (name: string) =>
+      [...sectionEntry(name).querySelectorAll("[data-grade-dot]")].map((d) => d.getAttribute("data-grade-dot"));
+    expect(dots("A구역")).toEqual(["VIP", "R"]);
+    expect(dots("B구역")).toEqual([]);
+  });
+
+  test("섹션 패널 아래 등급 패널: 등급·가격·잔여(판매·선점 제외), 좌석 없는 등급은 숨김", async () => {
+    await open({ heldSeats: [4] });
+    const panel = within(screen.getByRole("region", { name: "등급" }));
+    const rows = panel.getAllByRole("listitem").map((li) => li.textContent);
+    expect(rows).toEqual(["VIP150,000원잔여 1", "R110,000원잔여 2"]);
+  });
+
+  test("좌석 화면 범례는 이 섹션의 등급들(가격 포함)과 선점중·판매완료", async () => {
+    const { user } = await open();
+    await user.click(sectionEntry("B구역"));
+    const legend = within(screen.getByRole("list", { name: "범례" }));
+    expect(legend.getAllByRole("listitem").map((li) => li.textContent)).toEqual(["R110,000원", "선점중", "판매완료"]);
+  });
+
+  test("좌석 화면 범례는 좌석 맵 위 패널로 뜬다", async () => {
+    const { user } = await open();
+    await user.click(sectionEntry("B구역"));
+    const map = seatButton("A열 1번 · R").closest("svg")!.parentElement!;
+    expect(map).toContainElement(screen.getByRole("list", { name: "범례" }));
+  });
+
+  test("스냅샷에 grades 가 없어도(옛 캐시) 화면이 뜨고 예매 가능 좌석은 기본 색", async () => {
+    const { user } = await open({ grades: [] });
+    await user.click(sectionEntry("B구역"));
+    expect(seatButton("A열 1번 · R")).toHaveAttribute("fill", "#34d399");
+    const legend = within(screen.getByRole("list", { name: "범례" }));
+    expect(legend.getAllByRole("listitem").map((li) => li.textContent)).toEqual(["예매가능", "선점중", "판매완료"]);
+  });
+
+  test("등급 목록이 바뀌면 등급 색이 갱신된다", async () => {
+    const { user, rerender } = await open();
+    await user.click(sectionEntry("B구역"));
+    setupPolling(jest.fn(), { seats: gradedSeats, layoutJson: twoSections, grades: [VIP, { ...R, color: "#059669" }] });
+    rerender(<SeatViewClient eventId="E1" />);
+    expect(seatButton("A열 1번 · R")).toHaveAttribute("fill", "#059669");
+  });
 });

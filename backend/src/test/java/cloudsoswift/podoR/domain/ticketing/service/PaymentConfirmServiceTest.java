@@ -5,7 +5,9 @@ import cloudsoswift.podoR.domain.event.entity.Event;
 import cloudsoswift.podoR.domain.event.entity.EventSeat;
 import cloudsoswift.podoR.domain.event.entity.SeatStatus;
 import cloudsoswift.podoR.domain.event.repository.EventRepository;
+import cloudsoswift.podoR.domain.event.repository.EventGradeRepository;
 import cloudsoswift.podoR.domain.event.repository.EventSeatRepository;
+import cloudsoswift.podoR.domain.event.entity.EventGrade;
 import cloudsoswift.podoR.domain.queue.WaitingQueueService;
 import cloudsoswift.podoR.domain.seat.entity.Seat;
 import cloudsoswift.podoR.domain.seat.repository.SeatRepository;
@@ -72,6 +74,7 @@ class PaymentConfirmServiceTest {
     @Autowired SeatRepository seatRepository;
     @Autowired EventRepository eventRepository;
     @Autowired EventSeatRepository eventSeatRepository;
+    @Autowired EventGradeRepository eventGradeRepository;
     @Autowired TicketingOrderRepository orderRepository;
     @Autowired TicketingItemRepository itemRepository;
     @Autowired PaymentRepository paymentRepository;
@@ -107,12 +110,22 @@ class PaymentConfirmServiceTest {
         Seat s1 = seatRepository.save(EntityFixtures.seat(venue, "A", "1", 1));
         Seat s2 = seatRepository.save(EntityFixtures.seat(venue, "A", "1", 2));
         seats = List.of(
-                eventSeatRepository.save(EntityFixtures.eventSeat(event, s1, SeatStatus.AVAILABLE, 0L)),
-                eventSeatRepository.save(EntityFixtures.eventSeat(event, s2, SeatStatus.AVAILABLE, 0L)));
+                eventSeatRepository.save(EntityFixtures.eventSeat(vip(), s1, SeatStatus.AVAILABLE, 0L)),
+                eventSeatRepository.save(EntityFixtures.eventSeat(vip(), s2, SeatStatus.AVAILABLE, 0L)));
         orderNumber = preparePending("PC-ORDER-1");
         amount = 20000L;
         when(seatHoldService.ownsAll(anyLong(), anyList())).thenReturn(true);
         when(seatVersionGenerator.next(anyLong())).thenReturn(7L);
+    }
+
+    private EventGrade vipGrade;
+
+    /** 회차의 VIP 등급(10000원). 처음 부를 때 저장한다. */
+    private EventGrade vip() {
+        if (vipGrade == null || !vipGrade.getEvent().getSeq().equals(event.getSeq())) {
+            vipGrade = eventGradeRepository.save(EntityFixtures.grade(event, "VIP", 10000));
+        }
+        return vipGrade;
     }
 
     @AfterEach
@@ -122,6 +135,7 @@ class PaymentConfirmServiceTest {
         itemRepository.deleteAllInBatch();
         orderRepository.deleteAllInBatch();
         eventSeatRepository.deleteAllInBatch();
+        eventGradeRepository.deleteAllInBatch();
         seatRepository.deleteAllInBatch();
         eventRepository.deleteAllInBatch();
         venueRepository.deleteAllInBatch();

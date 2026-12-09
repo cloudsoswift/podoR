@@ -43,7 +43,7 @@ class EventSeatRepositoryTest {
 
     private EventSeat eventSeat(Event e, String section, SeatStatus status, long version) {
         Seat seat = em.persist(EntityFixtures.seat(venue, section, "1", ++seatNo));
-        return em.persist(EntityFixtures.eventSeat(e, seat, status, version));
+        return em.persist(EntityFixtures.eventSeat(EntityFixtures.vipOf(em, e), seat, status, version));
     }
 
     @Test

@@ -8,6 +8,7 @@ public record SeatViewResponse(
         long cursor,
         String layoutJson,
         List<SeatViewSeatDto> seats,
-        List<Long> heldSeats
+        List<Long> heldSeats,
+        List<SeatViewGradeDto> grades // 등급표(sort_order 순). 이 필드가 없던 옛 캐시본은 null 로 읽힌다
 ) {
 }

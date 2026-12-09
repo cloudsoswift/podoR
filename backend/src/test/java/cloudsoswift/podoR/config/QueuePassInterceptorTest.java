@@ -72,7 +72,7 @@ class QueuePassInterceptorTest {
         when(waitingQueue.hasValidPass("EVT1", 100L)).thenReturn(true);
         // SeatViewResponse 는 record 라 목보다 실제 인스턴스가 낫다
         when(seatViewService.getSnapshot("EVT1")).thenReturn(
-                new SeatViewResponse("EVT1", 0L, "{}", List.of(), List.of()));
+                new SeatViewResponse("EVT1", 0L, "{}", List.of(), List.of(), List.of()));
 
         mvc.perform(get("/events/EVT1/seat-view").principal(AUTH))
                 .andExpect(status().isOk())

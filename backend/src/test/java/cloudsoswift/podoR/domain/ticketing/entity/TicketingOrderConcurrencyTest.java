@@ -1,6 +1,7 @@
 package cloudsoswift.podoR.domain.ticketing.entity;
 
 import cloudsoswift.podoR.domain.event.entity.Event;
+import cloudsoswift.podoR.domain.event.entity.EventGrade;
 import cloudsoswift.podoR.domain.event.entity.EventSeat;
 import cloudsoswift.podoR.domain.event.entity.SeatStatus;
 import cloudsoswift.podoR.domain.seat.entity.Seat;
@@ -54,8 +55,10 @@ class TicketingOrderConcurrencyTest {
         Seat s2 = EntityFixtures.seat(venue, "A", "1", 2);
         em.persist(s1);
         em.persist(s2);
-        EventSeat es1 = EntityFixtures.eventSeat(event, s1, SeatStatus.SOLD, 0L);
-        EventSeat es2 = EntityFixtures.eventSeat(event, s2, SeatStatus.SOLD, 0L);
+        EventGrade vip = EntityFixtures.grade(event, "VIP", 10000);
+        em.persist(vip);
+        EventSeat es1 = EntityFixtures.eventSeat(vip, s1, SeatStatus.SOLD, 0L);
+        EventSeat es2 = EntityFixtures.eventSeat(vip, s2, SeatStatus.SOLD, 0L);
         em.persist(es1);
         em.persist(es2);
         TicketingOrder order = EntityFixtures.order(event, user, "LOCK-O", "PAID");
@@ -76,7 +79,7 @@ class TicketingOrderConcurrencyTest {
         EntityManager em = emf.createEntityManager();
         em.getTransaction().begin();
         for (String q : List.of(
-                "DELETE FROM TicketingItem", "DELETE FROM TicketingOrder", "DELETE FROM EventSeat",
+                "DELETE FROM TicketingItem", "DELETE FROM TicketingOrder", "DELETE FROM EventSeat", "DELETE FROM EventGrade",
                 "DELETE FROM Seat", "DELETE FROM Event", "DELETE FROM Venue v WHERE v.name = 'lock-v'",
                 "DELETE FROM User u WHERE u.providerId = 'lock-u'")) {
             em.createQuery(q).executeUpdate();

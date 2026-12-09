@@ -2,16 +2,21 @@ package cloudsoswift.podoR.domain.event.service;
 
 import cloudsoswift.podoR.common.seat.SeatVersionGenerator;
 import cloudsoswift.podoR.domain.event.dto.EventSeatPlanRequest;
+import cloudsoswift.podoR.domain.event.dto.EventSeatPlanRequest.GradeItem;
+import cloudsoswift.podoR.domain.event.dto.EventSeatPlanRequest.PlanSeat;
 import cloudsoswift.podoR.domain.event.dto.EventSeatPlanResponse;
 import cloudsoswift.podoR.domain.event.dto.SeatKey;
 import cloudsoswift.podoR.domain.event.entity.Event;
+import cloudsoswift.podoR.domain.event.entity.EventGrade;
 import cloudsoswift.podoR.domain.event.entity.EventSeat;
 import cloudsoswift.podoR.domain.event.entity.SeatStatus;
+import cloudsoswift.podoR.domain.event.repository.EventGradeRepository;
 import cloudsoswift.podoR.domain.event.repository.EventRepository;
 import cloudsoswift.podoR.domain.event.repository.EventSeatRepository;
 import cloudsoswift.podoR.domain.seat.entity.Seat;
 import cloudsoswift.podoR.domain.seat.repository.SeatRepository;
 import cloudsoswift.podoR.domain.seatview.cache.SeatViewSnapshotCache;
+import jakarta.persistence.EntityManager;
 import lombok.RequiredArgsConstructor;
 import org.springframework.http.HttpStatus;
 import org.springframework.stereotype.Service;
@@ -24,109 +29,167 @@ import java.util.HashSet;
 import java.util.LinkedHashMap;
 import java.util.List;
 import java.util.Map;
+import java.util.Objects;
 import java.util.Set;
+import java.util.regex.Pattern;
 
 /**
- * 이벤트 좌석 플랜(등급·섹션등급·제외좌석)을 기존 EventSeat 와 diff 로 반영한다.
- * - 목표 좌석 = venue Seat 중 isAvailable=true AND 섹션 graded AND not excluded
- * - 생성/삭제/등급변경된 좌석만 change_version 을 새로 발급(증분 피드와 일치)
+ * 공연 좌석 플랜(등급표 + 판매 좌석별 등급)을 기존 EventGrade·EventSeat 와 diff 로 반영한다.
+ * - 목표 좌석 = 요청 좌석 중 공연장에 있고 사용 가능한 좌석
+ * - 생성/삭제/등급 변경 좌석과, 가격·이름이 바뀐 등급의 좌석만 change_version 을 새로 발급
+ *   (좌석 응답에 등급 이름·가격이 실리므로, 증분 피드가 바뀐 값을 전하도록)
  */
 @Service
 @Transactional(readOnly = true)
 @RequiredArgsConstructor
 public class EventSeatPlanService {
 
+    private static final int MAX_GRADE_NAME = 10;
+    private static final Pattern COLOR = Pattern.compile("^#[0-9a-fA-F]{6}$");
+
     private final EventRepository eventRepository;
     private final EventSeatRepository eventSeatRepository;
+    private final EventGradeRepository eventGradeRepository;
     private final SeatRepository seatRepository;
     private final SeatVersionGenerator versionGenerator;
     private final SeatViewSnapshotCache seatViewSnapshotCache;
+    private final EntityManager entityManager;
 
-    /** 재편집용: 기존 EventSeat 로 현재 플랜을 역산. */
+    /** 재편집용: 등급표(표시 순서)와 현재 판매 좌석. */
     public EventSeatPlanResponse getPlan(String eventId) {
         Event event = findEvent(eventId);
-        List<EventSeat> existing = eventSeatRepository.findAllByEventSeqWithSeat(event.getSeq());
-
-        Map<String, String> sectionGrades = new LinkedHashMap<>();
-        LinkedHashMap<String, Integer> priceByGrade = new LinkedHashMap<>();
-        List<SeatKey> sellable = new ArrayList<>();
-        for (EventSeat es : existing) {
-            Seat seat = es.getSeat();
-            sellable.add(new SeatKey(seat.getSection(), seat.getRowNumber(), seat.getSeatNumber()));
-            sectionGrades.putIfAbsent(seat.getSection(), es.getSeatGrade());
-            priceByGrade.putIfAbsent(es.getSeatGrade(), es.getPrice());
-        }
-        List<EventSeatPlanRequest.GradeItem> grades = new ArrayList<>();
-        for (Map.Entry<String, Integer> e : priceByGrade.entrySet()) {
-            grades.add(EventSeatPlanRequest.GradeItem.of(e.getKey(), e.getValue()));
-        }
-        return new EventSeatPlanResponse(grades, sectionGrades, sellable);
+        List<GradeItem> grades = eventGradeRepository.findAllByEventSeqOrderBySortOrderAsc(event.getSeq()).stream()
+                .map(g -> new GradeItem(g.getSeq(), g.getName(), g.getPrice(), g.getColor()))
+                .toList();
+        List<PlanSeat> seats = eventSeatRepository.findAllByEventSeqWithSeat(event.getSeq()).stream()
+                .map(es -> new PlanSeat(es.getSeat().getSection(), es.getSeat().getRowNumber(),
+                        es.getSeat().getSeatNumber(), es.getSeatGrade()))
+                .toList();
+        return new EventSeatPlanResponse(grades, seats);
     }
 
-    /** 좌석 플랜 저장: 목표 좌석 집합과 기존 EventSeat 를 diff 로 반영. */
+    /** 좌석 플랜 저장: 등급 upsert → 좌석 diff → 안 쓰는 등급 삭제 → 스냅샷 캐시 무효화. */
     @Transactional
     public void savePlan(String eventId, EventSeatPlanRequest req) {
         Event event = findEvent(eventId);
+        List<GradeItem> items = req.getGrades() != null ? req.getGrades() : List.of();
+        List<PlanSeat> planSeats = req.getSeats() != null ? req.getSeats() : List.of();
 
-        Map<String, String> sectionGrades = req.getSectionGrades() != null ? req.getSectionGrades() : Map.of();
-        Map<String, Integer> priceByGrade = new HashMap<>();
-        if (req.getGrades() != null) {
-            for (EventSeatPlanRequest.GradeItem g : req.getGrades()) {
-                if (g.getGrade() != null) priceByGrade.put(g.getGrade(), g.getPrice());
+        List<EventGrade> existing = eventGradeRepository.findAllByEventSeqOrderBySortOrderAsc(event.getSeq());
+        Map<Long, EventGrade> existingBySeq = new HashMap<>();
+        for (EventGrade g : existing) existingBySeq.put(g.getSeq(), g);
+        validate(items, planSeats, existingBySeq);
+
+        // 1) 등급 upsert. 이름이 바뀌는 기존 등급은 먼저 임시 이름으로 비켜 둔다(A↔B 맞바꿈이 유일 제약에 걸리지 않게).
+        Set<Long> shownChanged = new HashSet<>(); // 가격이나 이름이 바뀐 등급(좌석 응답 값이 달라짐)
+        boolean renamed = false;
+        for (GradeItem item : items) {
+            if (item.getSeq() == null) continue;
+            EventGrade g = existingBySeq.get(item.getSeq());
+            if (!g.getName().equals(item.getName().trim())) {
+                shownChanged.add(g.getSeq());
+                g.rename("#" + g.getSeq());
+                renamed = true;
             }
         }
-        // sectionGrades 가 참조하는 grade 는 등급표에 있어야 함
-        for (String grade : sectionGrades.values()) {
-            if (!priceByGrade.containsKey(grade)) {
-                throw new ResponseStatusException(HttpStatus.BAD_REQUEST, "Unknown grade: " + grade);
-            }
-        }
-        Set<SeatKey> excluded = new HashSet<>(req.getExcludedSeats() != null ? req.getExcludedSeats() : List.of());
+        if (renamed) entityManager.flush();
 
-        // 목표 좌석: venue Seat 중 isAvailable=true AND 섹션 graded AND not excluded
-        List<Seat> venueSeats = seatRepository.findByVenueSeq(event.getVenue().getSeq());
+        Map<String, EventGrade> gradeByName = new HashMap<>();
+        Set<Long> kept = new HashSet<>();
+        for (int i = 0; i < items.size(); i++) {
+            GradeItem item = items.get(i);
+            String name = item.getName().trim();
+            EventGrade g;
+            if (item.getSeq() == null) {
+                g = eventGradeRepository.save(EventGrade.builder().event(event).name(name)
+                        .price(item.getPrice()).color(item.getColor()).sortOrder(i).build());
+            } else {
+                g = existingBySeq.get(item.getSeq());
+                if (!g.getPrice().equals(item.getPrice())) shownChanged.add(g.getSeq());
+                g.update(name, item.getPrice(), item.getColor(), i);
+                kept.add(g.getSeq());
+            }
+            gradeByName.put(name, g);
+        }
+        // 새 등급 이름이 지울 등급의 옛 이름과 같을 수 있으니, 지울 등급도 먼저 비켜 둔다.
+        List<EventGrade> toDelete = existing.stream().filter(g -> !kept.contains(g.getSeq())).toList();
+        for (EventGrade g : toDelete) g.rename("#" + g.getSeq());
+        entityManager.flush();
+
+        // 2) 좌석 diff. 목표 좌석 = 요청 좌석 중 공연장에 있고 사용 가능한 좌석
+        Map<SeatKey, String> gradeOfKey = new HashMap<>();
+        for (PlanSeat ps : planSeats) {
+            gradeOfKey.put(new SeatKey(ps.getSection(), ps.getRowNumber(), ps.getSeatNumber()), ps.getGrade());
+        }
         Map<Long, Seat> targetBySeatSeq = new LinkedHashMap<>();
-        for (Seat seat : venueSeats) {
+        Map<Long, EventGrade> targetGrade = new HashMap<>();
+        for (Seat seat : seatRepository.findByVenueSeq(event.getVenue().getSeq())) {
             if (Boolean.FALSE.equals(seat.getIsAvailable())) continue;
-            String grade = sectionGrades.get(seat.getSection());
-            if (grade == null) continue; // 미판매 섹션
-            SeatKey key = new SeatKey(seat.getSection(), seat.getRowNumber(), seat.getSeatNumber());
-            if (excluded.contains(key)) continue; // 개별 제외
+            String grade = gradeOfKey.get(new SeatKey(seat.getSection(), seat.getRowNumber(), seat.getSeatNumber()));
+            if (grade == null) continue;
             targetBySeatSeq.put(seat.getSeq(), seat);
+            targetGrade.put(seat.getSeq(), gradeByName.get(grade.trim()));
         }
 
-        List<EventSeat> existing = eventSeatRepository.findAllByEventSeqWithSeat(event.getSeq());
-        Map<Long, EventSeat> existingBySeatSeq = new HashMap<>();
-        for (EventSeat es : existing) existingBySeatSeq.put(es.getSeat().getSeq(), es);
+        List<EventSeat> current = eventSeatRepository.findAllByEventSeqWithSeat(event.getSeq());
+        Map<Long, EventSeat> currentBySeatSeq = new HashMap<>();
+        for (EventSeat es : current) currentBySeatSeq.put(es.getSeat().getSeq(), es);
 
-        // 삭제: 기존엔 있는데 목표 아님 (Phase 2: SOLD/HELD 면 차단 가드 추가)
-        for (EventSeat es : existing) {
-            if (!targetBySeatSeq.containsKey(es.getSeat().getSeq())) {
-                eventSeatRepository.delete(es);
-            }
+        for (EventSeat es : current) {
+            if (!targetBySeatSeq.containsKey(es.getSeat().getSeq())) eventSeatRepository.delete(es);
         }
-        // 생성/갱신
         List<EventSeat> toCreate = new ArrayList<>();
         for (Map.Entry<Long, Seat> e : targetBySeatSeq.entrySet()) {
-            Seat seat = e.getValue();
-            String grade = sectionGrades.get(seat.getSection());
-            int price = priceByGrade.get(grade);
-            EventSeat es = existingBySeatSeq.get(seat.getSeq());
+            EventGrade grade = targetGrade.get(e.getKey());
+            EventSeat es = currentBySeatSeq.get(e.getKey());
             if (es == null) {
                 toCreate.add(EventSeat.builder()
-                        .event(event).seat(seat)
-                        .seatGrade(grade).price(price)
+                        .event(event).seat(e.getValue()).grade(grade)
                         .status(SeatStatus.AVAILABLE)
                         .changeVersion(versionGenerator.next(event.getSeq()))
                         .build());
-            } else if (!es.getSeatGrade().equals(grade) || !es.getPrice().equals(price)) {
-                es.updatePricing(grade, price, versionGenerator.next(event.getSeq()));
+            } else if (!Objects.equals(es.getGrade().getSeq(), grade.getSeq())) {
+                es.changeGrade(grade, versionGenerator.next(event.getSeq()));
+            } else if (shownChanged.contains(grade.getSeq())) {
+                es.bumpVersion(versionGenerator.next(event.getSeq()));
             }
             // 변동 없으면 그대로(changeVersion 유지)
         }
         if (!toCreate.isEmpty()) eventSeatRepository.saveAll(toCreate);
+        entityManager.flush();
+
+        // 3) 요청에 없는 등급 삭제(좌석 정리 뒤 — 좌석이 지울 등급을 가리킨 채로 지우지 않는다)
+        if (!toDelete.isEmpty()) eventGradeRepository.deleteAll(toDelete);
+
         // 좌석 플랜이 바뀌었으니 seat-view 스냅샷 캐시 무효화
         seatViewSnapshotCache.evict(eventId);
+    }
+
+    private void validate(List<GradeItem> items, List<PlanSeat> seats, Map<Long, EventGrade> existingBySeq) {
+        Set<String> names = new HashSet<>();
+        Set<Long> seqs = new HashSet<>();
+        for (GradeItem item : items) {
+            String name = item.getName() == null ? "" : item.getName().trim();
+            if (name.isEmpty()) throw badRequest("등급 이름이 비어 있습니다.");
+            if (name.length() > MAX_GRADE_NAME) throw badRequest("등급 이름은 " + MAX_GRADE_NAME + "자까지입니다: " + name);
+            if (!names.add(name)) throw badRequest("등급 이름이 중복되었습니다: " + name);
+            if (item.getPrice() == null || item.getPrice() < 0) throw badRequest("가격이 올바르지 않습니다: " + name);
+            if (item.getColor() == null || !COLOR.matcher(item.getColor()).matches()) {
+                throw badRequest("색은 #rrggbb 형식이어야 합니다: " + name);
+            }
+            if (item.getSeq() != null) {
+                if (!existingBySeq.containsKey(item.getSeq())) throw badRequest("이 공연의 등급이 아닙니다: " + item.getSeq());
+                if (!seqs.add(item.getSeq())) throw badRequest("같은 등급이 두 번 들어 있습니다: " + item.getSeq());
+            }
+        }
+        for (PlanSeat ps : seats) {
+            String grade = ps.getGrade() == null ? "" : ps.getGrade().trim();
+            if (!names.contains(grade)) throw badRequest("등급표에 없는 등급입니다: " + ps.getGrade());
+        }
+    }
+
+    private static ResponseStatusException badRequest(String reason) {
+        return new ResponseStatusException(HttpStatus.BAD_REQUEST, reason);
     }
 
     private Event findEvent(String eventId) {

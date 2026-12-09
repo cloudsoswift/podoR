@@ -1,17 +1,30 @@
 "use client";
 
-import { useEffect, useMemo, useState } from "react";
+import { useEffect, useMemo, useRef, useState } from "react";
 import { useRouter } from "next/navigation";
 import MapCanvas from "@/components/seatmap/core/MapCanvas";
-import SeatDot from "@/components/seatmap/core/SeatDot";
 import SectionOutline from "@/components/seatmap/core/SectionOutline";
 import { getVenueLayout, parseSeatmapDoc } from "@/components/seatmap/core/seatmapApi";
 import { rowSeats, seatKey } from "@/components/seatmap/core/rowGeometry";
 import { Section } from "@/components/seatmap/core/types";
 import { SeatRow } from "@/components/seatmap/core/seatTypes";
-import { useClickOrPan } from "@/components/seatmap/core/useClickOrPan";
 import { usePanZoom } from "@/components/seatmap/core/usePanZoom";
-import { GradeItem, SeatKey, SeatPlanResponse, saveSeatPlan } from "@/lib/api/seatPlan";
+import { UNSOLD_COLOR, nextGradeColor, sectionColor } from "@/components/seatmap/core/gradeColors";
+import { SeatPlanResponse, saveSeatPlan } from "@/lib/api/seatPlan";
+import { errorDetail } from "@/lib/api/ticketing";
+import GradeColorPicker from "./GradeColorPicker";
+import {
+  Assignments,
+  GradeDraft,
+  dropGrade,
+  paint,
+  restoreAssignments,
+  sectionValue,
+  seatKeyOf,
+  toDrafts,
+  toPayload,
+} from "./planSeats";
+import { usePlanSelection } from "./usePlanSelection";
 
 interface Props {
   eventId: string;
@@ -19,29 +32,34 @@ interface Props {
   initialPlan: SeatPlanResponse;
 }
 
-const keyStr = (section: string, row: string, num: number) => `${section}|${row}|${num}`;
-
 interface SeatInfo {
-  id: string; // 섹션 안 seatKey 에 섹션 id 를 붙인 렌더 키
+  id: string; // 렌더 키(섹션 id + 줄 안 좌석 키)
+  key: string; // 백엔드와 같은 (섹션 이름, 줄 이름, 번호) 좌석 키. 번호 없는 좌석은 렌더 키
   x: number;
   y: number;
   r: number;
+  sectionId: string;
   section: string;
   row: string;
   number: number | null; // 건너뛰기로 번호가 없는 좌석은 null(백엔드 좌석 없음)
   available: boolean;
+  selectable: boolean; // 사용 가능하고 번호가 있는 좌석만 판매 대상
 }
+
+const SELECTED_STROKE = "#1e1b4b";
 
 export default function EventSeatPlanEditor({ eventId, venueSeq, initialPlan }: Props) {
   const router = useRouter();
   const [sections, setSections] = useState<Section[]>([]);
   const [rowsBySection, setRowsBySection] = useState<Record<string, SeatRow[]>>({});
-  const [grades, setGrades] = useState<GradeItem[]>(initialPlan.grades);
-  const [sectionGrades, setSectionGrades] = useState<Record<string, string>>(initialPlan.sectionGrades);
-  const [excludedKeys, setExcludedKeys] = useState<Set<string>>(new Set());
+  const [drafts, setDrafts] = useState<GradeDraft[]>(() => toDrafts(initialPlan.grades));
+  const [assign, setAssign] = useState<Assignments>(() =>
+    restoreAssignments(initialPlan.seats, toDrafts(initialPlan.grades)),
+  );
   const [loaded, setLoaded] = useState(false);
   const [saving, setSaving] = useState(false);
   const [error, setError] = useState<string | null>(null);
+  const newId = useRef(0);
 
   useEffect(() => {
     let active = true;
@@ -57,94 +75,89 @@ export default function EventSeatPlanEditor({ eventId, venueSeq, initialPlan }: 
     };
   }, [venueSeq]);
 
-  // 줄에서 계산한 좌석 + 백엔드와 일치하는 (섹션 이름, 줄 이름, 번호) 키.
   const seatInfos = useMemo<SeatInfo[]>(
     () =>
       sections.flatMap((sec) =>
         (rowsBySection[sec.id] ?? []).flatMap((row) =>
-          rowSeats(row).map((s) => ({
-            id: `${sec.id}:${seatKey(s.rowId, s.index)}`,
-            x: s.x,
-            y: s.y,
-            r: s.r,
-            section: sec.name,
-            row: row.name.trim(), // 저장 시와 같은 이름
-            number: s.number,
-            available: s.available,
-          })),
+          rowSeats(row).map((s) => {
+            const rowName = row.name.trim(); // 저장 시와 같은 이름
+            const id = `${sec.id}:${seatKey(s.rowId, s.index)}`;
+            const selectable = s.available && s.number !== null;
+            return {
+              id,
+              key: selectable ? seatKeyOf(sec.name, rowName, s.number!) : id,
+              x: s.x,
+              y: s.y,
+              r: s.r,
+              sectionId: sec.id,
+              section: sec.name,
+              row: rowName,
+              number: s.number,
+              available: s.available,
+              selectable,
+            };
+          }),
         ),
       ),
     [sections, rowsBySection],
   );
 
-  // 최초 제외 집합: 등급 섹션의 가용 좌석 중 현재 sellable 이 아닌 것.
-  useEffect(() => {
-    if (!loaded || seatInfos.length === 0) return;
-    const sellableSet = new Set(
-      initialPlan.sellableSeats.map((k) => keyStr(k.section, k.rowNumber, k.seatNumber ?? 0)),
-    );
-    const excl = new Set<string>();
+  // 섹션 id → 판매 대상 좌석 키
+  const keysBySection = useMemo(() => {
+    const m = new Map<string, string[]>();
     for (const si of seatInfos) {
-      if (!si.available || si.number === null) continue;
-      if (!initialPlan.sectionGrades[si.section]) continue; // 비-등급 섹션은 후보 아님
-      const k = keyStr(si.section, si.row, si.number);
-      if (!sellableSet.has(k)) excl.add(k);
+      if (!si.selectable) continue;
+      const list = m.get(si.sectionId) ?? [];
+      list.push(si.key);
+      m.set(si.sectionId, list);
     }
-    setExcludedKeys(excl);
-    // eslint-disable-next-line react-hooks/exhaustive-deps
-  }, [loaded, seatInfos]);
+    return m;
+  }, [seatInfos]);
 
-  const addGrade = () => setGrades((g) => [...g, { grade: "", price: 0 }]);
-  const removeGrade = (i: number) => setGrades((g) => g.filter((_, idx) => idx !== i));
-  const patchGrade = (i: number, patch: Partial<GradeItem>) =>
-    setGrades((g) => g.map((it, idx) => (idx === i ? { ...it, ...patch } : it)));
-
-  const gradeNames = useMemo(() => grades.map((g) => g.grade).filter(Boolean), [grades]);
-
-  const toggleSeat = (si: SeatInfo) => {
-    // 등급 섹션의 번호 있는 가용 좌석만 토글
-    if (!si.available || si.number === null || !sectionGrades[si.section]) return;
-    const k = keyStr(si.section, si.row, si.number);
-    setExcludedKeys((prev) => {
-      const next = new Set(prev);
-      if (next.has(k)) next.delete(k);
-      else next.add(k);
-      return next;
-    });
-  };
+  const draftByKey = useMemo(() => new Map(drafts.map((d) => [d.key, d])), [drafts]);
+  const colorOfGrade = (gradeKey: string) => draftByKey.get(gradeKey)?.color;
 
   // 캔버스는 로딩 중에도 마운트해 둔다(usePanZoom 의 휠 리스너가 마운트 시 붙는다).
   const pz = usePanZoom();
-  const { svgProps, guardClick } = useClickOrPan(pz);
+  const selection = usePlanSelection(pz, seatInfos);
+  const { selected } = selection;
 
-  const seatColor = (si: SeatInfo): string => {
-    const grade = sectionGrades[si.section];
-    if (!grade || si.number === null) return "#d1d5db"; // 미판매 섹션
-    const k = keyStr(si.section, si.row, si.number);
-    return excludedKeys.has(k) ? "#9ca3af" : "#34d399"; // 제외=회색, 판매=emerald
+  const addGrade = () =>
+    setDrafts((ds) => [
+      ...ds,
+      { key: `n${++newId.current}`, seq: null, name: "", price: 0, color: nextGradeColor(ds.map((d) => d.color)) },
+    ]);
+  const removeGrade = (key: string) => {
+    setDrafts((ds) => ds.filter((d) => d.key !== key));
+    setAssign((a) => dropGrade(a, key));
+  };
+  const patchGrade = (key: string, patch: Partial<GradeDraft>) =>
+    setDrafts((ds) => ds.map((d) => (d.key === key ? { ...d, ...patch } : d)));
+
+  const paintSection = (sectionId: string, gradeKey: string | null) =>
+    setAssign((a) => paint(a, keysBySection.get(sectionId) ?? [], gradeKey));
+  const paintSelected = (gradeKey: string | null) => setAssign((a) => paint(a, selected, gradeKey));
+
+  const seatFill = (si: SeatInfo): string => {
+    if (!si.selectable) return UNSOLD_COLOR;
+    const g = assign.get(si.key);
+    return (g && colorOfGrade(g)) || UNSOLD_COLOR;
   };
 
   async function handleSave() {
     setSaving(true);
     setError(null);
     try {
-      const excludedSeats: SeatKey[] = [...excludedKeys].map((k) => {
-        const [section, row, num] = k.split("|");
-        return { section, rowNumber: row, seatNumber: Number(num) };
-      });
-      await saveSeatPlan(eventId, {
-        grades: grades.filter((g) => g.grade.trim()),
-        sectionGrades,
-        excludedSeats,
-      });
+      await saveSeatPlan(eventId, toPayload(drafts, assign));
       router.push("/admin/events");
-    } catch {
-      setError("저장에 실패했습니다. (등급 미지정 섹션이 등급표에 없는지 확인)");
+    } catch (e) {
+      setError(errorDetail(e, "저장에 실패했습니다."));
       setSaving(false);
     }
   }
 
-  const field = "w-full rounded border border-gray-300 px-2 py-1 text-sm";
+  const field = "w-full min-w-0 rounded border border-gray-300 px-2 py-1 text-sm";
+  const gradeLabel = (d: GradeDraft) => d.name.trim() || "이름 없는 등급";
 
   return (
     <div className="flex h-full">
@@ -152,8 +165,8 @@ export default function EventSeatPlanEditor({ eventId, venueSeq, initialPlan }: 
         <div className="h-full overflow-hidden rounded-xl border border-gray-200">
           <MapCanvas
             pz={pz}
-            cursor={pz.panning ? "grabbing" : "grab"}
-            svgProps={svgProps}
+            cursor={pz.panning ? "grabbing" : "default"}
+            svgProps={selection.svgHandlers}
             overlay={
               !loaded && (
                 <div className="absolute inset-0 flex items-center justify-center text-sm text-gray-500">
@@ -162,28 +175,63 @@ export default function EventSeatPlanEditor({ eventId, venueSeq, initialPlan }: 
               )
             }
           >
-            {sections.map((sec) => (
-              <SectionOutline key={sec.id} section={sec} />
-            ))}
+            {sections.map((sec) => {
+              const graded = (keysBySection.get(sec.id) ?? []).flatMap((k) => {
+                const g = assign.get(k);
+                return g && draftByKey.has(g) ? [g] : [];
+              });
+              return <SectionOutline key={sec.id} section={{ ...sec, color: sectionColor(graded, colorOfGrade) }} />;
+            })}
             {seatInfos.map((si) => {
               if (!si.available) return null; // 사용 안 함 좌석은 빈 자리
               const r = si.r;
-              // 등급 섹션의 번호 있는 좌석만 이번 공연 제외 토글 대상.
-              const toggleable = !!sectionGrades[si.section] && si.number !== null;
+              const isSelected = selected.has(si.key);
+              const label = `${si.section} ${si.row}열 ${si.number}번`;
               return (
-                <SeatDot
+                <circle
                   key={si.id}
-                  x={si.x}
-                  y={si.y}
+                  cx={si.x}
+                  cy={si.y}
                   r={r}
-                  fill={seatColor(si)}
-                  stroke="#ffffff"
-                  strokeWidth={r * 0.16}
-                  label={`${si.section} ${si.row}열 ${si.number}번`}
-                  onClick={toggleable ? guardClick(() => toggleSeat(si)) : undefined}
-                />
+                  fill={seatFill(si)}
+                  stroke={isSelected ? SELECTED_STROKE : "#ffffff"}
+                  strokeWidth={isSelected ? r * 0.45 : r * 0.16}
+                  data-plan-seat={si.selectable ? si.key : undefined}
+                  role={si.selectable ? "button" : undefined}
+                  aria-label={si.selectable ? label : undefined}
+                  aria-pressed={si.selectable ? isSelected : undefined}
+                  tabIndex={si.selectable ? 0 : undefined}
+                  onKeyDown={
+                    si.selectable
+                      ? (e) => {
+                          if (e.key === "Enter" || e.key === " ") {
+                            e.preventDefault();
+                            selection.toggle(si.key);
+                          }
+                        }
+                      : undefined
+                  }
+                  style={{ cursor: si.selectable ? "pointer" : undefined }}
+                >
+                  {si.number !== null && <title>{label}</title>}
+                </circle>
               );
             })}
+            {selection.marquee && (
+              <rect
+                x={selection.marquee.x}
+                y={selection.marquee.y}
+                width={selection.marquee.w}
+                height={selection.marquee.h}
+                fill="#6366f1"
+                fillOpacity={0.08}
+                stroke="#6366f1"
+                strokeDasharray="4 3"
+                strokeWidth={1}
+                vectorEffect="non-scaling-stroke"
+                style={{ pointerEvents: "none" }}
+              />
+            )}
           </MapCanvas>
         </div>
       </div>
@@ -191,27 +239,35 @@ export default function EventSeatPlanEditor({ eventId, venueSeq, initialPlan }: 
       <aside className="w-80 shrink-0 overflow-y-auto border-l border-gray-200 bg-gray-50 p-4">
         <h3 className="text-sm font-bold text-gray-800">등급표</h3>
         <div className="mt-2 space-y-2">
-          {grades.map((g, i) => (
-            <div key={i} className="flex items-center gap-2">
+          {drafts.map((d) => (
+            <div key={d.key} className="flex items-center gap-2">
+              <GradeColorPicker
+                value={d.color}
+                onChange={(color) => patchGrade(d.key, { color })}
+                label={`${gradeLabel(d)} 색`}
+              />
               <input
                 className={field}
                 placeholder="등급명 (예: VIP)"
-                value={g.grade}
-                onChange={(e) => patchGrade(i, { grade: e.target.value })}
+                maxLength={10}
+                value={d.name}
+                onChange={(e) => patchGrade(d.key, { name: e.target.value })}
               />
               <input
                 type="text"
                 inputMode="numeric"
                 className={field}
                 placeholder="가격"
-                value={g.price ? g.price.toLocaleString() : ""}
+                value={d.price ? d.price.toLocaleString() : ""}
                 onChange={(e) => {
                   const digits = e.target.value.replace(/[^0-9]/g, "");
-                  patchGrade(i, { price: digits ? Number(digits) : 0 });
+                  patchGrade(d.key, { price: digits ? Number(digits) : 0 });
                 }}
               />
               <button
-                onClick={() => removeGrade(i)}
+                type="button"
+                aria-label={`${gradeLabel(d)} 삭제`}
+                onClick={() => removeGrade(d.key)}
                 className="shrink-0 text-sm text-red-500 hover:underline"
               >
                 삭제
@@ -220,48 +276,89 @@ export default function EventSeatPlanEditor({ eventId, venueSeq, initialPlan }: 
           ))}
         </div>
         <button
+          type="button"
           onClick={addGrade}
           className="mt-2 rounded bg-gray-200 px-3 py-1 text-sm font-medium text-gray-700 hover:bg-gray-300"
         >
           + 등급 추가
         </button>
 
+        {selected.size > 0 && (
+          <div
+            role="group"
+            aria-label="선택 좌석 등급"
+            className="mt-6 rounded-lg border border-indigo-200 bg-white p-3"
+          >
+            <div className="flex items-center justify-between">
+              <span className="text-sm font-bold text-gray-800">선택 {selected.size}석</span>
+              <button type="button" onClick={selection.clear} className="text-xs text-gray-500 hover:underline">
+                선택 해제
+              </button>
+            </div>
+            <div className="mt-2 flex flex-wrap gap-1.5">
+              {drafts.map((d) => (
+                <button
+                  key={d.key}
+                  type="button"
+                  onClick={() => paintSelected(d.key)}
+                  className="flex items-center gap-1.5 rounded-md border border-gray-200 px-2 py-1 text-sm hover:bg-gray-50"
+                >
+                  <span aria-hidden className="h-3 w-3 rounded-full" style={{ backgroundColor: d.color }} />
+                  {gradeLabel(d)}
+                </button>
+              ))}
+              <button
+                type="button"
+                onClick={() => paintSelected(null)}
+                className="flex items-center gap-1.5 rounded-md border border-gray-200 px-2 py-1 text-sm hover:bg-gray-50"
+              >
+                <span aria-hidden className="h-3 w-3 rounded-full" style={{ backgroundColor: UNSOLD_COLOR }} />
+                미판매
+              </button>
+            </div>
+          </div>
+        )}
+
         <h3 className="mt-6 text-sm font-bold text-gray-800">섹션별 등급</h3>
         <div className="mt-2 space-y-2">
-          {sections.map((sec) => (
-            <div key={sec.id} className="flex items-center justify-between gap-2">
-              <span className="truncate text-sm text-gray-600">{sec.name}</span>
-              <select
-                className="rounded border border-gray-300 px-2 py-1 text-sm"
-                value={sectionGrades[sec.name] ?? ""}
-                onChange={(e) =>
-                  setSectionGrades((prev) => {
-                    const next = { ...prev };
-                    if (e.target.value) next[sec.name] = e.target.value;
-                    else delete next[sec.name];
-                    return next;
-                  })
-                }
-              >
-                <option value="">미판매</option>
-                {gradeNames.map((gn) => (
-                  <option key={gn} value={gn}>
-                    {gn}
-                  </option>
-                ))}
-              </select>
-            </div>
-          ))}
+          {sections.map((sec) => {
+            const value = sectionValue(assign, keysBySection.get(sec.id) ?? []);
+            return (
+              <div key={sec.id} className="flex items-center justify-between gap-2">
+                <span className="truncate text-sm text-gray-600">{sec.name}</span>
+                <select
+                  aria-label={`${sec.name} 등급`}
+                  className="rounded border border-gray-300 px-2 py-1 text-sm"
+                  value={value ?? ""}
+                  onChange={(e) => paintSection(sec.id, e.target.value || null)}
+                >
+                  {value === "mixed" && (
+                    <option value="mixed" disabled>
+                      혼합
+                    </option>
+                  )}
+                  <option value="">미판매</option>
+                  {drafts.map((d) => (
+                    <option key={d.key} value={d.key}>
+                      {gradeLabel(d)}
+                    </option>
+                  ))}
+                </select>
+              </div>
+            );
+          })}
         </div>
 
         <p className="mt-4 text-xs text-gray-400">
-          캔버스에서 좌석 클릭 → 이번 공연 미가용 토글(회색). emerald=판매, 회색=제외, 연회색=미판매 섹션.
-          드래그로 화면 이동, 휠로 확대·축소.
+          빈 곳을 드래그해 좌석을 고르고(Shift: 추가), 좌석 클릭으로 한 석, Shift+클릭으로 추가·해제. 고른 좌석은
+          위 등급 버튼으로 칠합니다. 섹션 드롭다운은 섹션 전체를 한 번에 칠합니다. 가운데 버튼 드래그로 화면 이동, 휠로
+          확대·축소, Esc 로 선택 해제.
         </p>
 
         {error && <p className="mt-3 text-sm text-red-500">{error}</p>}
 
         <button
+          type="button"
           onClick={handleSave}
           disabled={saving}
           className="mt-4 w-full rounded-lg bg-indigo-600 px-4 py-2 text-sm font-medium text-white hover:bg-indigo-700 disabled:opacity-50"

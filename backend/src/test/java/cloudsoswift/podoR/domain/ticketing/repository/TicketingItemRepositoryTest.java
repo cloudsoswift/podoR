@@ -48,7 +48,7 @@ class TicketingItemRepositoryTest {
 
     private TicketingItem newItem(Event event, TicketingOrder order) {
         Seat seat = em.persist(EntityFixtures.seat(venue, "A", "1", ++seatNo));
-        EventSeat es = em.persist(EntityFixtures.eventSeat(event, seat, SeatStatus.SOLD, 0L));
+        EventSeat es = em.persist(EntityFixtures.eventSeat(EntityFixtures.vipOf(em, event), seat, SeatStatus.SOLD, 0L));
         return em.persist(EntityFixtures.item(order, es));
     }
 

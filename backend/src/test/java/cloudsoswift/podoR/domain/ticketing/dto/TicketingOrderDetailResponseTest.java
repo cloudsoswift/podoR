@@ -2,6 +2,7 @@ package cloudsoswift.podoR.domain.ticketing.dto;
 
 import cloudsoswift.podoR.domain.ticketing.entity.CancelReason;
 import cloudsoswift.podoR.domain.event.entity.Event;
+import cloudsoswift.podoR.domain.event.entity.EventGrade;
 import cloudsoswift.podoR.domain.event.entity.EventSeat;
 import cloudsoswift.podoR.domain.seat.entity.Seat;
 import cloudsoswift.podoR.domain.ticketing.entity.TicketingItem;
@@ -26,7 +27,7 @@ class TicketingOrderDetailResponseTest {
         Event event = mock(Event.class);
         when(event.getVenue()).thenReturn(Venue.builder().name("v").address("a").build());
         Seat seat = Seat.builder().section("A구역").sectionKey("k").rowNumber("B").seatNumber(7).build();
-        EventSeat es = EventSeat.builder().seat(seat).seatGrade("VIP").price(15000).changeVersion(0L).build();
+        EventSeat es = EventSeat.builder().seat(seat).grade(EventGrade.builder().name("VIP").price(15000).build()).changeVersion(0L).build();
         TicketingOrder order = TicketingOrder.builder().event(event).orderNumber("O1").totalPrice(30000).status("PAID").build();
         TicketingItem kept = TicketingItem.of(es);
         TicketingItem gone = TicketingItem.of(es);

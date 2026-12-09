@@ -19,6 +19,11 @@ export const SEAT_COLORS: Record<SeatState, string> = {
   selected: "#4f46e5", // indigo-600
 };
 
+/** 좌석 채움 색: 예매 가능은 등급 색(등급 정보가 없는 옛 응답이면 기본 색), 그 밖은 상태 색. */
+export function seatFill(state: SeatState, gradeColor: string | undefined): string {
+  return state === "available" ? (gradeColor ?? SEAT_COLORS.available) : SEAT_COLORS[state];
+}
+
 /**
  * 섹션의 줄 좌석과 회차 좌석을 (줄 이름, 좌석 번호)로 짝짓는다.
  * 저장 시 Seat 테이블에 들어간 키(row_number = 줄 이름)와 같은 규칙이다. 번호 없는 좌석은 짝이 없다.

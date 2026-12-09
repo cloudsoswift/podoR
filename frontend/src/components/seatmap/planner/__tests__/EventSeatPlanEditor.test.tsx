@@ -1,178 +1,277 @@
-import { fireEvent, render, screen, waitFor } from "@testing-library/react";
+import { fireEvent, render, screen, waitFor, within } from "@testing-library/react";
 import userEvent from "@testing-library/user-event";
 import { http, HttpResponse } from "msw";
 import { server } from "@/mocks/server";
 import { BASE_URL } from "@/mocks/handlers";
 import EventSeatPlanEditor from "../EventSeatPlanEditor";
 import { newRow } from "@/components/seatmap/core/rowGeometry";
-import { SeatPlanResponse, SeatPlanPayload } from "@/lib/api/seatPlan";
+import { MIXED_SECTION_COLOR, UNSOLD_COLOR } from "@/components/seatmap/core/gradeColors";
+import { SeatPlanPayload, SeatPlanResponse } from "@/lib/api/seatPlan";
+import { stubSvgGeometry } from "@/test-utils/svgGeometry";
 
 jest.mock("next/navigation", () => ({ useRouter: () => ({ push: jest.fn() }) }));
 
-const initialPlan: SeatPlanResponse = {
-  grades: [{ grade: "VIP", price: 0 }],
-  sectionGrades: {},
-  sellableSeats: [],
-};
-
+let restore: () => void;
 beforeEach(() => {
+  restore = stubSvgGeometry();
+});
+afterEach(() => restore());
+
+const VIP = { seq: 1, name: "VIP", price: 150000, color: "#e11d48" };
+const R = { seq: 2, name: "R", price: 110000, color: "#7c3aed" };
+
+const anchor = (id: string, x: number, y: number) => ({ id, x, y, handleIn: null, handleOut: null });
+const rect = (id: string, name: string, x: number) => ({
+  id,
+  name,
+  color: "#4f46e5",
+  anchors: [anchor(`${id}a`, x, 0), anchor(`${id}b`, x + 100, 0), anchor(`${id}c`, x + 100, 40), anchor(`${id}d`, x, 40)],
+});
+const rowA = (id: string, seatCount: number, x: number) => ({ ...newRow(id, seatCount, { x, y: 20 }), name: "A" });
+// A구역 2석 + B구역 1석
+const doc = {
+  version: 1,
+  sections: [rect("s1", "A구역", 0), rect("s2", "B구역", 200)],
+  rowsBySection: { s1: [rowA("ra", 2, 30)], s2: [rowA("rb", 1, 220)] },
+};
+const A1 = "A구역 A열 1번";
+const A2 = "A구역 A열 2번";
+const B1 = "B구역 A열 1번";
+const seatA = (n: number, grade: string) => ({ section: "A구역", rowNumber: "A", seatNumber: n, grade });
+
+function setup(plan: SeatPlanResponse, layout: object | null = doc) {
+  let sent: SeatPlanPayload | undefined;
+  let status = 204;
+  let failBody: object | null = null;
   server.use(
     http.get(`${BASE_URL}/venues/1/layout`, () =>
-      HttpResponse.json({ layoutJson: null }),
+      HttpResponse.json({ layoutJson: layout ? JSON.stringify(layout) : null }),
     ),
+    http.put(`${BASE_URL}/events/E1/seat-plan`, async ({ request }) => {
+      sent = (await request.json()) as SeatPlanPayload;
+      return failBody ? HttpResponse.json(failBody, { status }) : new HttpResponse(null, { status });
+    }),
   );
-});
+  const user = userEvent.setup();
+  const utils = render(<EventSeatPlanEditor eventId="E1" venueSeq={1} initialPlan={plan} />);
+  const svg = () => utils.container.querySelector("svg")!;
+  const seat = (name: string) => screen.getByRole("button", { name });
+  const center = (name: string) => ({
+    clientX: Number(seat(name).getAttribute("cx")),
+    clientY: Number(seat(name).getAttribute("cy")),
+  });
+  const save = async () => {
+    await user.click(screen.getByRole("button", { name: "저장" }));
+    await waitFor(() => expect(sent).toBeDefined());
+    return sent!;
+  };
+  const click = (name: string, opts: object = {}) => {
+    fireEvent.pointerDown(seat(name), { ...center(name), button: 0, pointerId: 1, ...opts });
+    fireEvent.pointerUp(svg(), { ...center(name), pointerId: 1, ...opts });
+  };
+  const marquee = (x1: number, y1: number, x2: number, y2: number, opts: object = {}) => {
+    fireEvent.pointerDown(svg(), { clientX: x1, clientY: y1, button: 0, pointerId: 1, ...opts });
+    fireEvent.pointerMove(svg(), { clientX: x2, clientY: y2, buttons: 1, pointerId: 1, ...opts });
+    fireEvent.pointerUp(svg(), { clientX: x2, clientY: y2, pointerId: 1, ...opts });
+  };
+  const sectionSelect = (name: string) => screen.getByRole("combobox", { name: `${name} 등급` });
+  const outlines = () => [...utils.container.querySelectorAll("svg > g > path")];
+  const fail = (code: number, body: object) => {
+    status = code;
+    failBody = body;
+  };
+  return { ...utils, user, svg, seat, save, click, marquee, sectionSelect, outlines, fail };
+}
+
+const twoGrades: SeatPlanResponse = { grades: [VIP, R], seats: [] };
+
+// ---- 기존 유지 ----
 
 test("가격을 숫자로 입력하면 3자리 콤마로 표시된다", async () => {
-  const user = userEvent.setup();
-  render(<EventSeatPlanEditor eventId="E1" venueSeq={1} initialPlan={initialPlan} />);
-
+  const { user } = setup({ grades: [{ ...VIP, price: 0 }], seats: [] }, null);
   const price = await screen.findByPlaceholderText("가격");
   await user.type(price, "30000");
-
   expect(price).toHaveValue("30,000");
 });
 
 test("저장 시 가격은 콤마 없는 숫자로 전송된다", async () => {
-  const user = userEvent.setup();
-  let sent: SeatPlanPayload | undefined;
-  server.use(
-    http.put(`${BASE_URL}/events/E1/seat-plan`, async ({ request }) => {
-      sent = (await request.json()) as SeatPlanPayload;
-      return new HttpResponse(null, { status: 204 });
-    }),
-  );
-
-  render(<EventSeatPlanEditor eventId="E1" venueSeq={1} initialPlan={initialPlan} />);
-  const price = await screen.findByPlaceholderText("가격");
-  await user.type(price, "1000");
-  await user.click(screen.getByRole("button", { name: "저장" }));
-
-  await waitFor(() => expect(sent).toBeDefined());
-  expect(sent!.grades[0].price).toBe(1000);
+  const { user, save } = setup({ grades: [{ ...VIP, price: 0 }], seats: [] }, null);
+  await user.type(await screen.findByPlaceholderText("가격"), "1000");
+  expect((await save()).grades[0].price).toBe(1000);
 });
 
-test("제외 좌석 키는 줄 이름과 줄에서 계산한 번호를 쓰고, 번호 없는 좌석은 제외 대상이 아니다", async () => {
-  const user = userEvent.setup();
-  const anchor = (id: string, x: number, y: number) => ({ id, x, y, handleIn: null, handleOut: null });
-  // 줄 B: 시작 15, 가운데 좌석 사용 안 함 + 건너뛰기 → 번호 [15, 없음, 16].
-  const rowB = {
-    ...newRow("rb", 3, { x: 50, y: 60 }),
-    name: "B",
-    startNumber: 15,
-    unavailable: [1],
-    skipUnavailableNumbers: true,
-  };
-  const layoutJson = JSON.stringify({
+test("등급이 없는 섹션도 테두리를 그린다", async () => {
+  const { outlines } = setup(twoGrades);
+  await screen.findByRole("button", { name: A1 });
+  expect(outlines()).toHaveLength(2);
+});
+
+test("좌석 반지름은 줄에 저장된 좌석 크기를 쓴다", async () => {
+  setup(twoGrades, { ...doc, rowsBySection: { ...doc.rowsBySection, s1: [{ ...rowA("ra", 2, 30), seatRadius: 10 }] } });
+  expect(await screen.findByRole("button", { name: A1 })).toHaveAttribute("r", "10");
+});
+
+// ---- 캔버스 좌석 선택 ----
+
+test("빈 곳을 드래그하면 마퀴 안 좌석이 선택되고 패널에 '선택 N석'이 나온다", async () => {
+  const { marquee } = setup(twoGrades);
+  await screen.findByRole("button", { name: A1 });
+  marquee(0, 0, 150, 40);
+  expect(screen.getByText("선택 2석")).toBeInTheDocument();
+  expect(screen.getByRole("button", { name: A1 })).toHaveAttribute("aria-pressed", "true");
+  expect(screen.getByRole("button", { name: B1 })).toHaveAttribute("aria-pressed", "false");
+});
+
+test("좌석 클릭은 그 좌석만, Shift+클릭은 추가·해제", async () => {
+  const { click } = setup(twoGrades);
+  await screen.findByRole("button", { name: A1 });
+  click(A1);
+  click(A2);
+  expect(screen.getByText("선택 1석")).toBeInTheDocument();
+  click(B1, { shiftKey: true });
+  expect(screen.getByText("선택 2석")).toBeInTheDocument();
+  click(A2, { shiftKey: true });
+  expect(screen.getByText("선택 1석")).toBeInTheDocument();
+  expect(screen.getByRole("button", { name: B1 })).toHaveAttribute("aria-pressed", "true");
+});
+
+test("가운데 버튼 드래그는 화면을 옮기고 선택은 그대로", async () => {
+  const { click, svg } = setup(twoGrades);
+  await screen.findByRole("button", { name: A1 });
+  click(A1);
+  const before = svg().querySelector(":scope > g")!.getAttribute("transform");
+  fireEvent.pointerDown(svg(), { clientX: 500, clientY: 500, button: 1, pointerId: 2 });
+  fireEvent.pointerMove(svg(), { clientX: 560, clientY: 500, buttons: 4, pointerId: 2 });
+  fireEvent.pointerUp(svg(), { clientX: 560, clientY: 500, button: 1, pointerId: 2 });
+  expect(svg().querySelector(":scope > g")!.getAttribute("transform")).not.toBe(before);
+  expect(screen.getByText("선택 1석")).toBeInTheDocument();
+});
+
+test("Esc 는 선택을 해제한다", async () => {
+  const { click, user } = setup(twoGrades);
+  await screen.findByRole("button", { name: A1 });
+  click(A1);
+  await user.keyboard("{Escape}");
+  expect(screen.queryByText(/^선택 \d+석$/)).not.toBeInTheDocument();
+});
+
+test("사용 안 함·번호 없는 좌석은 마퀴에 들어가도 선택되지 않는다", async () => {
+  // 줄 B: 시작 15, 가운데 좌석 사용 안 함 + 건너뛰기 → [15, (사용 안 함), 16]
+  const rowB = { ...newRow("rb", 3, { x: 50, y: 20 }), name: "B", startNumber: 15, unavailable: [1], skipUnavailableNumbers: true };
+  const { marquee } = setup(twoGrades, {
     version: 1,
-    sections: [
-      {
-        id: "s1",
-        name: "A구역",
-        color: "#000000",
-        anchors: [anchor("a1", 0, 0), anchor("a2", 100, 0), anchor("a3", 100, 120), anchor("a4", 0, 120)],
-      },
-    ],
+    sections: [rect("s1", "A구역", 0)],
     rowsBySection: { s1: [rowB] },
   });
-  let sent: SeatPlanPayload | undefined;
-  server.use(
-    http.get(`${BASE_URL}/venues/1/layout`, () => HttpResponse.json({ layoutJson })),
-    http.put(`${BASE_URL}/events/E1/seat-plan`, async ({ request }) => {
-      sent = (await request.json()) as SeatPlanPayload;
-      return new HttpResponse(null, { status: 204 });
-    }),
-  );
-  const plan: SeatPlanResponse = {
-    grades: [{ grade: "VIP", price: 1000 }],
-    sectionGrades: { A구역: "VIP" },
-    sellableSeats: [{ section: "A구역", rowNumber: "B", seatNumber: 15 }],
-  };
-
-  render(<EventSeatPlanEditor eventId="E1" venueSeq={1} initialPlan={plan} />);
   await screen.findByRole("button", { name: "A구역 B열 15번" });
   expect(screen.getAllByRole("button", { name: /^A구역 B열/ })).toHaveLength(2);
-  await user.click(screen.getByRole("button", { name: "저장" }));
-
-  await waitFor(() => expect(sent).toBeDefined());
-  expect(sent!.excludedSeats).toEqual([{ section: "A구역", rowNumber: "B", seatNumber: 16 }]);
+  marquee(-500, -500, 1500, 1500);
+  expect(screen.getByText("선택 2석")).toBeInTheDocument();
 });
 
-describe("좌석 맵", () => {
-  const anchor = (id: string, x: number, y: number) => ({ id, x, y, handleIn: null, handleOut: null });
-  const rect = (id: string, name: string, x: number) => ({
-    id,
-    name,
-    color: "#4f46e5",
-    anchors: [anchor(`${id}a`, x, 0), anchor(`${id}b`, x + 100, 0), anchor(`${id}c`, x + 100, 40), anchor(`${id}d`, x, 40)],
-  });
-  const rowA = (id: string, seatCount: number, x: number) => ({
-    ...newRow(id, seatCount, { x, y: 20 }),
-    name: "A",
-  });
-  // A구역(VIP 등급) 2석(x 20·40) + B구역(등급 없음 = 미판매) 1석(x 220).
-  const doc = {
-    version: 1,
-    sections: [rect("s1", "A구역", 0), rect("s2", "B구역", 200)],
-    rowsBySection: { s1: [rowA("ra", 2, 30)], s2: [rowA("rb", 1, 220)] },
-  };
-  const plan: SeatPlanResponse = {
-    grades: [{ grade: "VIP", price: 1000 }],
-    sectionGrades: { A구역: "VIP" },
-    sellableSeats: [
-      { section: "A구역", rowNumber: "A", seatNumber: 1 },
-      { section: "A구역", rowNumber: "A", seatNumber: 2 },
-    ],
-  };
+// ---- 등급표·칠하기·저장 ----
 
-  function setup(layout: object = doc) {
-    let sent: SeatPlanPayload | undefined;
-    server.use(
-      http.get(`${BASE_URL}/venues/1/layout`, () => HttpResponse.json({ layoutJson: JSON.stringify(layout) })),
-      http.put(`${BASE_URL}/events/E1/seat-plan`, async ({ request }) => {
-        sent = (await request.json()) as SeatPlanPayload;
-        return new HttpResponse(null, { status: 204 });
-      }),
-    );
-    const utils = render(<EventSeatPlanEditor eventId="E1" venueSeq={1} initialPlan={plan} />);
-    return { ...utils, sent: () => sent };
-  }
+test("처음 열면 GET 좌석 목록대로 좌석별 등급이 복원되고 목록에 없는 좌석은 미판매다", async () => {
+  const { seat } = setup({ grades: [VIP, R], seats: [seatA(1, "VIP"), seatA(2, "R")] });
+  await screen.findByRole("button", { name: A1 });
+  expect(seat(A1)).toHaveAttribute("fill", VIP.color);
+  expect(seat(A2)).toHaveAttribute("fill", R.color);
+  expect(seat(B1)).toHaveAttribute("fill", UNSOLD_COLOR);
+});
 
-  test("등급이 없는 섹션도 테두리를 그린다", async () => {
-    const { container } = setup();
-    await screen.findByRole("button", { name: "A구역 A열 1번" });
-    // 캔버스 콘텐츠 그룹 바로 아래의 path = 섹션 테두리.
-    expect(container.querySelectorAll("svg > g > path")).toHaveLength(2);
-  });
+test("새 등급은 아직 안 쓴 팔레트 색을 받는다", async () => {
+  const { user } = setup({ grades: [VIP], seats: [] }, null);
+  await user.click(await screen.findByRole("button", { name: "+ 등급 추가" }));
+  const swatches = screen.getAllByRole("button", { name: /색$/ });
+  expect(swatches).toHaveLength(2);
+  expect(swatches[1]).toHaveStyle({ backgroundColor: "#7c3aed" });
+});
 
-  test("등급 섹션 좌석은 클릭으로 제외되고, 미판매 섹션 좌석은 클릭할 수 없다", async () => {
-    const user = userEvent.setup();
-    const { sent } = setup();
-    await user.click(await screen.findByRole("button", { name: "A구역 A열 2번" }));
-    expect(screen.queryByRole("button", { name: "B구역 A열 1번" })).not.toBeInTheDocument();
+test("색 견본에서 팔레트 색을 고르면 등급 색과 좌석 색이 바뀐다", async () => {
+  const { user, seat, save } = setup({ grades: [VIP], seats: [seatA(1, "VIP")] });
+  await screen.findByRole("button", { name: A1 });
+  await user.click(screen.getByRole("button", { name: "VIP 색" }));
+  await user.click(screen.getByRole("button", { name: "#0284c7" }));
+  expect(seat(A1)).toHaveAttribute("fill", "#0284c7");
+  expect((await save()).grades[0].color).toBe("#0284c7");
+});
 
-    await user.click(screen.getByRole("button", { name: "저장" }));
-    await waitFor(() => expect(sent()).toBeDefined());
-    expect(sent()!.excludedSeats).toEqual([{ section: "A구역", rowNumber: "A", seatNumber: 2 }]);
-  });
+test("섹션 드롭다운으로 등급을 고르면 그 섹션 모든 좌석이 칠해지고, 섞이면 '혼합'으로 보인다", async () => {
+  const { user, seat, sectionSelect, click } = setup(twoGrades);
+  await screen.findByRole("button", { name: A1 });
+  await user.selectOptions(sectionSelect("A구역"), "VIP");
+  expect(seat(A1)).toHaveAttribute("fill", VIP.color);
+  expect(seat(A2)).toHaveAttribute("fill", VIP.color);
+  expect(seat(B1)).toHaveAttribute("fill", UNSOLD_COLOR);
 
-  test("드래그로 화면을 옮긴 뒤에는 좌석이 토글되지 않는다", async () => {
-    const user = userEvent.setup();
-    const { container, sent } = setup();
-    const target = await screen.findByRole("button", { name: "A구역 A열 2번" });
-    const svg = container.querySelector("svg")!;
-    fireEvent.pointerDown(target, { clientX: 0, clientY: 0, button: 0, pointerId: 1 });
-    fireEvent.pointerMove(svg, { clientX: 50, clientY: 0, buttons: 1, pointerId: 1 });
-    fireEvent.pointerUp(svg, { clientX: 50, clientY: 0, pointerId: 1 });
-    fireEvent.click(target);
+  click(A2);
+  await user.click(within(screen.getByRole("group", { name: "선택 좌석 등급" })).getByRole("button", { name: "R" }));
+  expect(sectionSelect("A구역")).toHaveDisplayValue("혼합");
+});
 
-    await user.click(screen.getByRole("button", { name: "저장" }));
-    await waitFor(() => expect(sent()).toBeDefined());
-    expect(sent()!.excludedSeats).toEqual([]);
-  });
+test("선택한 좌석에 등급 버튼을 누르면 그 좌석만 칠해지고, '미판매'는 지운다", async () => {
+  const { user, seat, click } = setup(twoGrades);
+  await screen.findByRole("button", { name: A1 });
+  click(A1);
+  const panel = () => within(screen.getByRole("group", { name: "선택 좌석 등급" }));
+  await user.click(panel().getByRole("button", { name: "R" }));
+  expect(seat(A1)).toHaveAttribute("fill", R.color);
+  expect(seat(A2)).toHaveAttribute("fill", UNSOLD_COLOR);
+  await user.click(panel().getByRole("button", { name: "미판매" }));
+  expect(seat(A1)).toHaveAttribute("fill", UNSOLD_COLOR);
+});
 
-  test("좌석 반지름은 줄에 저장된 좌석 크기를 쓴다", async () => {
-    setup({ ...doc, rowsBySection: { ...doc.rowsBySection, s1: [{ ...rowA("ra", 2, 30), seatRadius: 10 }] } });
-    expect(await screen.findByRole("button", { name: "A구역 A열 1번" })).toHaveAttribute("r", "10");
-  });
+test("등급을 지우면 그 등급 좌석은 미판매가 된다", async () => {
+  const { user, seat, save } = setup({ grades: [VIP, R], seats: [seatA(1, "VIP"), seatA(2, "R")] });
+  await screen.findByRole("button", { name: A1 });
+  await user.click(screen.getByRole("button", { name: "VIP 삭제" }));
+  expect(seat(A1)).toHaveAttribute("fill", UNSOLD_COLOR);
+  const sent = await save();
+  expect(sent.grades.map((g) => g.name)).toEqual(["R"]);
+  expect(sent.seats).toEqual([seatA(2, "R")]);
+});
+
+test("좌석을 칠한 뒤 등급 이름을 바꿔도 배정이 유지되어 새 이름으로 저장된다", async () => {
+  const { user, sectionSelect, save } = setup(twoGrades);
+  await screen.findByRole("button", { name: A1 });
+  await user.selectOptions(sectionSelect("A구역"), "VIP");
+  const name = screen.getAllByPlaceholderText("등급명 (예: VIP)")[0];
+  await user.clear(name);
+  await user.type(name, "VVIP");
+  const sent = await save();
+  expect(sent.grades[0]).toEqual({ ...VIP, name: "VVIP" });
+  expect(sent.seats).toEqual(expect.arrayContaining([seatA(1, "VVIP"), seatA(2, "VVIP")]));
+  expect(sent.seats).toHaveLength(2);
+});
+
+test("저장 시 등급표(seq·이름·가격·색, 표 순서)와 판매 좌석별 등급 이름을 보낸다", async () => {
+  const { user, sectionSelect, save } = setup(twoGrades);
+  await screen.findByRole("button", { name: A1 });
+  await user.click(screen.getByRole("button", { name: "+ 등급 추가" }));
+  await user.type(screen.getAllByPlaceholderText("등급명 (예: VIP)")[2], "S");
+  await user.type(screen.getAllByPlaceholderText("가격")[2], "90000");
+  await user.selectOptions(sectionSelect("B구역"), "S");
+  const sent = await save();
+  expect(sent.grades).toEqual([VIP, R, { seq: null, name: "S", price: 90000, color: "#0284c7" }]);
+  expect(sent.seats).toEqual([{ section: "B구역", rowNumber: "A", seatNumber: 1, grade: "S" }]);
+});
+
+test("섹션 도형은 한 등급이면 그 색, 섞이면 혼합색, 판매 좌석이 없으면 미판매색", async () => {
+  const { outlines } = setup({ grades: [VIP, R], seats: [seatA(1, "VIP"), seatA(2, "R")] });
+  await screen.findByRole("button", { name: A1 });
+  expect(outlines()[0]).toHaveAttribute("stroke", MIXED_SECTION_COLOR);
+  expect(outlines()[1]).toHaveAttribute("stroke", UNSOLD_COLOR);
+});
+
+test("한 등급만 칠한 섹션의 도형은 그 등급 색이다", async () => {
+  const { outlines } = setup({ grades: [VIP], seats: [seatA(1, "VIP"), seatA(2, "VIP")] });
+  await screen.findByRole("button", { name: A1 });
+  expect(outlines()[0]).toHaveAttribute("stroke", VIP.color);
+});
+
+test("저장 실패 시 서버가 준 사유를 보여준다", async () => {
+  const { user, fail } = setup(twoGrades, null);
+  fail(400, { detail: "등급 이름이 중복되었습니다: VIP" });
+  await user.click(await screen.findByRole("button", { name: "저장" }));
+  expect(await screen.findByText("등급 이름이 중복되었습니다: VIP")).toBeInTheDocument();
 });

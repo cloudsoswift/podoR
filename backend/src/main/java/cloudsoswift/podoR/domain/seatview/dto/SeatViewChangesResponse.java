@@ -6,6 +6,7 @@ import java.util.List;
 public record SeatViewChangesResponse(
         long cursor,
         List<SeatViewSeatDto> seats,
-        List<Long> heldSeats
+        List<Long> heldSeats,
+        List<SeatViewGradeDto> grades // 등급표(sort_order 순). 가격·색이 바뀌어도 폴링으로 따라오게 매번 담는다
 ) {
 }

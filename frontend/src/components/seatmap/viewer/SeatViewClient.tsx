@@ -8,6 +8,8 @@ import { holdSeats, getMySeatQuota, errorDetail } from "@/lib/api/ticketing";
 import SectionMapView from "./SectionMapView";
 import SeatMapView from "./SeatMapView";
 import CheckoutBar from "./CheckoutBar";
+import { SEAT_COLORS } from "./seatMatching";
+import { MIXED_SECTION_COLOR, sectionColor } from "@/components/seatmap/core/gradeColors";
 
 /**
  * Section Viewer(섹션 미선택) ↔ SeatMap Viewer(섹션 선택)를 한 화면에서 오간다.
@@ -22,7 +24,7 @@ export default function SeatViewClient({ eventId }: { eventId: string }) {
   const [quota, setQuota] = useState<{ used: number; max: number } | null>(null);
   const [cooling, setCooling] = useState(false);
   const [checkingOut, setCheckingOut] = useState(false);
-  const { seats, layoutJson, heldSeats, loading, refresh } = useSeatViewPolling(eventId, section);
+  const { seats, layoutJson, heldSeats, grades, loading, refresh } = useSeatViewPolling(eventId, section);
 
   const loadQuota = useCallback(() => {
     getMySeatQuota(eventId).then(setQuota).catch(() => {});
@@ -44,6 +46,29 @@ export default function SeatViewClient({ eventId }: { eventId: string }) {
     }
     return m;
   }, [seats, heldSet]);
+
+  // 등급: 색 조회, 섹션별 등급(등급표 순서), 등급별 잔여/전체
+  const gradeColors = useMemo(() => new Map(grades.map((g) => [g.name, g.color])), [grades]);
+  const gradeStats = useMemo(() => {
+    const order = new Map(grades.map((g, i) => [g.name, i]));
+    const namesBySection = new Map<string, Set<string>>();
+    const remaining = new Map<string, number>();
+    const total = new Map<string, number>();
+    for (const s of seats) {
+      const set = namesBySection.get(s.section) ?? new Set<string>();
+      set.add(s.grade);
+      namesBySection.set(s.section, set);
+      total.set(s.grade, (total.get(s.grade) ?? 0) + 1);
+      if (s.status === "AVAILABLE" && !heldSet.has(s.eventSeatSeq)) {
+        remaining.set(s.grade, (remaining.get(s.grade) ?? 0) + 1);
+      }
+    }
+    const rank = (n: string) => order.get(n) ?? Number.MAX_SAFE_INTEGER;
+    const sectionGrades = new Map(
+      [...namesBySection].map(([sec, names]) => [sec, [...names].sort((a, b) => rank(a) - rank(b))]),
+    );
+    return { sectionGrades, remaining, total };
+  }, [seats, heldSet, grades]);
 
   function toggleSeat(seq: number) {
     setSelected((prev) => {
@@ -129,7 +154,15 @@ export default function SeatViewClient({ eventId }: { eventId: string }) {
           {quotaBadge}
         </div>
         <div className="h-[70vh] overflow-hidden rounded-xl border border-gray-200">
-          <SectionMapView sections={doc.sections} stats={bySection} onSelect={setSection} />
+          <SectionMapView
+            sections={doc.sections}
+            stats={bySection}
+            onSelect={setSection}
+            grades={grades}
+            sectionGrades={gradeStats.sectionGrades}
+            gradeRemaining={gradeStats.remaining}
+            gradeTotal={gradeStats.total}
+          />
         </div>
         {checkoutBar}
       </div>
@@ -138,6 +171,41 @@ export default function SeatViewClient({ eventId }: { eventId: string }) {
 
   const currentSection = doc.sections.find((sec) => sec.name === section);
   const sectionSeats = seats.filter((s) => s.section === section);
+  const sectionGradeNames = gradeStats.sectionGrades.get(section) ?? [];
+  const sectionStroke =
+    grades.length === 0
+      ? MIXED_SECTION_COLOR
+      : sectionColor(sectionGradeNames, (g) => gradeColors.get(g));
+  // 범례: 이 섹션의 등급들(가격 포함) + 선점중·판매완료. 등급 정보가 없으면(옛 응답) 예매가능 기본 색.
+  const gradeByName = new Map(grades.map((g) => [g.name, g]));
+  const legend: { label: string; color: string; price?: number }[] = [
+    ...(grades.length === 0
+      ? [{ label: "예매가능", color: SEAT_COLORS.available }]
+      : sectionGradeNames.map((g) => ({
+          label: g,
+          color: gradeColors.get(g) ?? SEAT_COLORS.available,
+          price: gradeByName.get(g)?.price,
+        }))),
+    { label: "선점중", color: SEAT_COLORS.held },
+    { label: "판매완료", color: SEAT_COLORS.sold },
+  ];
+  // 좌석 맵 우상단에 띄워, 맵과 범례를 한 화면에서 본다.
+  const legendPanel = (
+    <ul
+      aria-label="범례"
+      className="absolute right-3 top-3 max-h-[calc(100%-4.5rem)] w-44 space-y-1 overflow-y-auto rounded-lg border border-gray-200 bg-white/95 p-2 text-xs shadow-sm backdrop-blur"
+    >
+      {legend.map((l) => (
+        <li key={l.label} className="flex items-center gap-2">
+          <span aria-hidden className="h-2.5 w-2.5 shrink-0 rounded-full" style={{ backgroundColor: l.color }} />
+          <span className="truncate font-medium text-gray-800">{l.label}</span>
+          {l.price !== undefined && (
+            <span className="ml-auto shrink-0 text-gray-500">{l.price.toLocaleString()}원</span>
+          )}
+        </li>
+      ))}
+    </ul>
+  );
 
   return (
     <div className="p-4 pb-20">
@@ -166,14 +234,12 @@ export default function SeatViewClient({ eventId }: { eventId: string }) {
             held={heldSet}
             selected={selected}
             onToggle={toggleSeat}
+            gradeColors={gradeColors}
+            sectionColor={sectionStroke}
+            legend={legendPanel}
           />
         </div>
       )}
-      <div className="mt-4 flex gap-3 text-xs text-gray-500">
-        <span><span className="mr-1 inline-block h-3 w-3 rounded bg-emerald-400 align-middle" />예매가능</span>
-        <span><span className="mr-1 inline-block h-3 w-3 rounded bg-amber-300 align-middle" />선점중</span>
-        <span><span className="mr-1 inline-block h-3 w-3 rounded bg-gray-300 align-middle" />판매완료</span>
-      </div>
       {checkoutBar}
     </div>
   );

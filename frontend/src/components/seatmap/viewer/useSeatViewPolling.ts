@@ -1,7 +1,7 @@
 "use client";
 
 import { useEffect, useRef, useState, useCallback } from "react";
-import { getSeatView, getSeatViewChanges, SeatViewSeat } from "@/lib/api/seatview";
+import { getSeatView, getSeatViewChanges, SeatViewGrade, SeatViewSeat } from "@/lib/api/seatview";
 
 /**
  * seat-view 스냅샷 1회 로드 후 /changes 를 주기 폴링해 좌석 상태를 머지한다.
@@ -11,6 +11,8 @@ export function useSeatViewPolling(eventId: string, section?: string, intervalMs
   const [seats, setSeats] = useState<Map<number, SeatViewSeat>>(new Map());
   const [layoutJson, setLayoutJson] = useState<string | null>(null);
   const [heldSeats, setHeldSeats] = useState<number[]>([]);
+  // 등급표(이름·가격·색). 응답에 없으면(배포 직후 옛 캐시) 이전 값을 유지한다.
+  const [grades, setGrades] = useState<SeatViewGrade[]>([]);
   const [loading, setLoading] = useState(true);
   const [refreshTick, setRefreshTick] = useState(0);
   const refresh = useCallback(() => setRefreshTick((t) => t + 1), []);
@@ -32,6 +34,7 @@ export function useSeatViewPolling(eventId: string, section?: string, intervalMs
           });
         }
         setHeldSeats(ch.heldSeats ?? []);   // 선점은 매 폴링 최신 집합으로 대체
+        if (ch.grades) setGrades(ch.grades);
         cursorRef.current = ch.cursor;
       } catch {
         // 429/일시 오류는 다음 주기에 재시도
@@ -48,6 +51,7 @@ export function useSeatViewPolling(eventId: string, section?: string, intervalMs
         setLayoutJson(snap.layoutJson);
         setSeats(new Map(snap.seats.map((s) => [s.eventSeatSeq, s])));
         setHeldSeats(snap.heldSeats ?? []);
+        if (snap.grades) setGrades(snap.grades);
         cursorRef.current = snap.cursor;
       } finally {
         if (alive) {
@@ -63,5 +67,5 @@ export function useSeatViewPolling(eventId: string, section?: string, intervalMs
     };
   }, [eventId, section, intervalMs, refreshTick]);
 
-  return { seats: [...seats.values()], layoutJson, heldSeats, loading, refresh };
+  return { seats: [...seats.values()], layoutJson, heldSeats, grades, loading, refresh };
 }

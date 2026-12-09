@@ -5,7 +5,9 @@ import cloudsoswift.podoR.domain.event.entity.Event;
 import cloudsoswift.podoR.domain.event.entity.EventSeat;
 import cloudsoswift.podoR.domain.event.entity.SeatStatus;
 import cloudsoswift.podoR.domain.event.repository.EventRepository;
+import cloudsoswift.podoR.domain.event.repository.EventGradeRepository;
 import cloudsoswift.podoR.domain.event.repository.EventSeatRepository;
+import cloudsoswift.podoR.domain.event.entity.EventGrade;
 import cloudsoswift.podoR.domain.queue.WaitingQueueService;
 import cloudsoswift.podoR.domain.seat.entity.Seat;
 import cloudsoswift.podoR.domain.seat.repository.SeatRepository;
@@ -61,6 +63,7 @@ class VenueSeatmapRefundTest {
     @Autowired SeatRepository seatRepository;
     @Autowired EventRepository eventRepository;
     @Autowired EventSeatRepository eventSeatRepository;
+    @Autowired EventGradeRepository eventGradeRepository;
     @Autowired TicketingOrderRepository orderRepository;
     @Autowired TicketingItemRepository itemRepository;
     @Autowired PaymentRepository paymentRepository;
@@ -86,12 +89,23 @@ class VenueSeatmapRefundTest {
                 .title("공연").eventType("CONCERT").eventDate(date).ticketingDate(date.minusDays(7)).build());
     }
 
+    private EventGrade vipGrade;
+
+    /** 회차의 VIP 등급(10000원). 처음 부를 때 저장한다. */
+    private EventGrade vip() {
+        if (vipGrade == null || !vipGrade.getEvent().getSeq().equals(event.getSeq())) {
+            vipGrade = eventGradeRepository.save(EntityFixtures.grade(event, "VIP", 10000));
+        }
+        return vipGrade;
+    }
+
     @AfterEach
     void tearDown() {
         paymentRepository.deleteAllInBatch();
         itemRepository.deleteAllInBatch();
         orderRepository.deleteAllInBatch();
         eventSeatRepository.deleteAllInBatch();
+        eventGradeRepository.deleteAllInBatch();
         seatRepository.deleteAllInBatch();
         venueLayoutRepository.deleteAllInBatch();
         eventRepository.deleteAllInBatch();
@@ -120,7 +134,7 @@ class VenueSeatmapRefundTest {
     void book(String orderNo, String paymentKey, Seat... seats) {
         TicketingOrder order = EntityFixtures.order(event, user, orderNo, "PAID");
         for (Seat s : seats) {
-            EventSeat es = eventSeatRepository.save(EntityFixtures.eventSeat(event, s, SeatStatus.SOLD, 0L));
+            EventSeat es = eventSeatRepository.save(EntityFixtures.eventSeat(vip(), s, SeatStatus.SOLD, 0L));
             EntityFixtures.item(order, es);
         }
         ReflectionTestUtils.setField(order, "totalPrice", 10000 * seats.length);
