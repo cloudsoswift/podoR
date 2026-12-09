@@ -13,11 +13,11 @@ import java.util.List;
 public interface EventSeatRepository extends JpaRepository<EventSeat, Long> {
 
     // 좌석맵 저장 시 정리 대상: 해당 좌석들의 모든 회차 좌석(삭제된 회차 포함), 회차 fetch join
-    @Query("SELECT es FROM EventSeat es JOIN FETCH es.event WHERE es.seat.seq IN :seatSeqs")
+    @Query("SELECT es FROM EventSeat es JOIN FETCH es.event JOIN FETCH es.grade WHERE es.seat.seq IN :seatSeqs")
     List<EventSeat> findAllBySeatSeqIn(@Param("seatSeqs") Collection<Long> seatSeqs);
 
     // 스냅샷/플랜 역산용: 이벤트의 전체 EventSeat (seat fetch join 으로 N+1 회피)
-    @Query("SELECT es FROM EventSeat es JOIN FETCH es.seat WHERE es.event.seq = :eventSeq")
+    @Query("SELECT es FROM EventSeat es JOIN FETCH es.seat JOIN FETCH es.grade WHERE es.event.seq = :eventSeq")
     List<EventSeat> findAllByEventSeqWithSeat(@Param("eventSeq") Long eventSeq);
 
     /**
@@ -26,15 +26,15 @@ public interface EventSeatRepository extends JpaRepository<EventSeat, Long> {
     @Query("SELECT es.seq FROM EventSeat es WHERE es.event.seq = :eventSeq")
     List<Long> findSeqsByEventSeq(@Param("eventSeq") Long eventSeq);
 
-    // 증분: change_version 초과분만 (seat fetch join)
-    @Query("SELECT es FROM EventSeat es JOIN FETCH es.seat " +
+    // 증분: change_version 초과분만 (seat·grade fetch join)
+    @Query("SELECT es FROM EventSeat es JOIN FETCH es.seat JOIN FETCH es.grade " +
             "WHERE es.event.seq = :eventSeq AND es.changeVersion > :since " +
             "ORDER BY es.changeVersion ASC")
     List<EventSeat> findChangesSince(@Param("eventSeq") Long eventSeq,
                                      @Param("since") Long since);
 
     // 증분(섹션 필터): SeatMap Viewer 용
-    @Query("SELECT es FROM EventSeat es JOIN FETCH es.seat " +
+    @Query("SELECT es FROM EventSeat es JOIN FETCH es.seat JOIN FETCH es.grade " +
             "WHERE es.event.seq = :eventSeq AND es.changeVersion > :since AND es.seat.section = :section " +
             "ORDER BY es.changeVersion ASC")
     List<EventSeat> findChangesSinceInSection(@Param("eventSeq") Long eventSeq,

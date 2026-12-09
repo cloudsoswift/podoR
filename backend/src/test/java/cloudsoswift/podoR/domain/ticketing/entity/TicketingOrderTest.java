@@ -1,5 +1,6 @@
 package cloudsoswift.podoR.domain.ticketing.entity;
 
+import cloudsoswift.podoR.domain.event.entity.EventGrade;
 import cloudsoswift.podoR.domain.event.entity.EventSeat;
 import cloudsoswift.podoR.domain.seat.entity.Seat;
 import org.junit.jupiter.api.Test;
@@ -129,7 +130,7 @@ class TicketingOrderTest {
 
     private EventSeat eventSeat(long seq, int price) {
         Seat seat = Seat.builder().section("A구역").rowNumber("A").seatNumber((int) seq).build();
-        EventSeat es = EventSeat.builder().seat(seat).seatGrade("VIP").price(price).build();
+        EventSeat es = EventSeat.builder().seat(seat).grade(EventGrade.builder().name("VIP").price(price).build()).build();
         ReflectionTestUtils.setField(es, "seq", seq);
         return es;
     }

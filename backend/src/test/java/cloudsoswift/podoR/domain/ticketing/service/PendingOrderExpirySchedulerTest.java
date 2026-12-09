@@ -5,6 +5,7 @@ import cloudsoswift.podoR.domain.event.entity.Event;
 import cloudsoswift.podoR.domain.event.entity.EventSeat;
 import cloudsoswift.podoR.domain.event.entity.SeatStatus;
 import cloudsoswift.podoR.domain.event.repository.EventRepository;
+import cloudsoswift.podoR.domain.event.repository.EventGradeRepository;
 import cloudsoswift.podoR.domain.event.repository.EventSeatRepository;
 import cloudsoswift.podoR.domain.queue.WaitingQueueService;
 import cloudsoswift.podoR.domain.seat.entity.Seat;
@@ -49,6 +50,7 @@ class PendingOrderExpirySchedulerTest {
     @Autowired SeatRepository seatRepository;
     @Autowired EventRepository eventRepository;
     @Autowired EventSeatRepository eventSeatRepository;
+    @Autowired EventGradeRepository eventGradeRepository;
     @Autowired TicketingOrderRepository orderRepository;
     @Autowired TicketingItemRepository itemRepository;
     @Autowired PaymentRepository paymentRepository;
@@ -65,6 +67,7 @@ class PendingOrderExpirySchedulerTest {
         itemRepository.deleteAllInBatch();
         orderRepository.deleteAllInBatch();
         eventSeatRepository.deleteAllInBatch();
+        eventGradeRepository.deleteAllInBatch();
         seatRepository.deleteAllInBatch();
         eventRepository.deleteAllInBatch();
         venueRepository.deleteAllInBatch();
@@ -77,7 +80,7 @@ class PendingOrderExpirySchedulerTest {
         Venue venue = venueRepository.save(EntityFixtures.venue("sch-venue"));
         Event event = eventRepository.save(EntityFixtures.event(user, venue, "SCH-EVT", "SCH-SERIES"));
         Seat seat = seatRepository.save(EntityFixtures.seat(venue, "A", "1", 1));
-        EventSeat es = eventSeatRepository.save(EntityFixtures.eventSeat(event, seat, SeatStatus.AVAILABLE, 0L));
+        EventSeat es = eventSeatRepository.save(EntityFixtures.eventSeat(eventGradeRepository.save(EntityFixtures.grade(event, "VIP", 10000)), seat, SeatStatus.AVAILABLE, 0L));
         TicketingOrder order = orderRepository.save(TicketingOrder.pending(event, user, "SCH-1", List.of(es)));
         paymentRepository.save(Payment.ready(order, order.getTotalPrice()));
         jdbc.update("UPDATE ticketing_order SET ordered_at = ? WHERE seq = ?",

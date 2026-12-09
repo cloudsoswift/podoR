@@ -51,7 +51,7 @@ class PendingOrderExpiryTest {
             event = em.persist(EntityFixtures.event(user, venue, "EE", "SE"));
         }
         Seat seat = em.persist(EntityFixtures.seat(venue, "A", String.valueOf(++n), n));
-        EventSeat es = em.persist(EntityFixtures.eventSeat(event, seat, SeatStatus.AVAILABLE, 0L));
+        EventSeat es = em.persist(EntityFixtures.eventSeat(EntityFixtures.vipOf(em, event), seat, SeatStatus.AVAILABLE, 0L));
         TicketingOrder o = TicketingOrder.pending(event, user, number, List.of(es));
         if (!TicketingOrder.STATUS_PENDING.equals(orderStatus)) {
             o = TicketingOrder.builder().event(event).user(user).orderNumber(number)

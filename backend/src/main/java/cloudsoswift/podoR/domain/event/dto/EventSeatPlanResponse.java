@@ -1,22 +1,14 @@
 package cloudsoswift.podoR.domain.event.dto;
 
+import lombok.AllArgsConstructor;
 import lombok.Getter;
 
 import java.util.List;
-import java.util.Map;
 
-/** 재편집 복원용: 현재 EventSeat 로 역산한 플랜. */
+/** 재편집 복원용: 등급표(표시 순서, seq 포함)와 현재 판매 좌석별 등급. */
 @Getter
+@AllArgsConstructor
 public class EventSeatPlanResponse {
     private final List<EventSeatPlanRequest.GradeItem> grades;
-    private final Map<String, String> sectionGrades;
-    private final List<SeatKey> sellableSeats; // 현재 EventSeat 가 있는 좌석(키)
-
-    public EventSeatPlanResponse(List<EventSeatPlanRequest.GradeItem> grades,
-                                 Map<String, String> sectionGrades,
-                                 List<SeatKey> sellableSeats) {
-        this.grades = grades;
-        this.sectionGrades = sectionGrades;
-        this.sellableSeats = sellableSeats;
-    }
+    private final List<EventSeatPlanRequest.PlanSeat> seats;
 }

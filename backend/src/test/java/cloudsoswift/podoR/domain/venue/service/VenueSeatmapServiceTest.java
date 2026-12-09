@@ -154,7 +154,7 @@ class VenueSeatmapServiceTest {
         save(seat("A구역", "k1", "A", 1));
         Seat s = seatRepository.findByVenueSeq(venue.getSeq()).get(0);
         Event e = em.persist(EntityFixtures.event(user, venue, "E1", "S1"));
-        em.persist(EntityFixtures.eventSeat(e, s, SeatStatus.AVAILABLE, 0L));
+        em.persist(EntityFixtures.eventSeat(EntityFixtures.vipOf(em, e), s, SeatStatus.AVAILABLE, 0L));
         em.flush();
         em.clear();
 
@@ -179,7 +179,7 @@ class VenueSeatmapServiceTest {
     TicketingOrder book(Event e, String orderNo, Seat... seats) {
         TicketingOrder order = em.persist(EntityFixtures.order(e, user, orderNo, "PAID"));
         for (Seat s : seats) {
-            EventSeat es = em.persist(EntityFixtures.eventSeat(e, s, SeatStatus.SOLD, 0L));
+            EventSeat es = em.persist(EntityFixtures.eventSeat(EntityFixtures.vipOf(em, e), s, SeatStatus.SOLD, 0L));
             em.persist(EntityFixtures.item(order, es));
         }
         ReflectionTestUtils.setField(order, "totalPrice", 10000 * seats.length);
@@ -258,7 +258,7 @@ class VenueSeatmapServiceTest {
     void 판매되지_않은_회차좌석은_그냥_삭제() {
         save(seat("A구역", "k1", "A", 1));
         Event e = eventAt("E1", LocalDateTime.now().plusDays(10));
-        em.persist(EntityFixtures.eventSeat(e, seatAt("A", 1), SeatStatus.AVAILABLE, 0L));
+        em.persist(EntityFixtures.eventSeat(EntityFixtures.vipOf(em, e), seatAt("A", 1), SeatStatus.AVAILABLE, 0L));
         em.flush();
         em.clear();
 

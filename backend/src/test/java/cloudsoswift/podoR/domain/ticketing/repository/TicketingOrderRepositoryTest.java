@@ -35,7 +35,7 @@ class TicketingOrderRepositoryTest {
         Venue venue = em.persist(EntityFixtures.venue("v"));
         Event event = em.persist(EntityFixtures.event(user, venue, "E1", "S1"));
         Seat seat = em.persist(EntityFixtures.seat(venue, "A", "1", 1));
-        EventSeat es = em.persist(EntityFixtures.eventSeat(event, seat, SeatStatus.AVAILABLE, 0L));
+        EventSeat es = em.persist(EntityFixtures.eventSeat(EntityFixtures.vipOf(em, event), seat, SeatStatus.AVAILABLE, 0L));
 
         TicketingOrder order = TicketingOrder.builder().event(event).user(user)
                 .orderNumber("O1").totalPrice(10000).status("PAID").build();
@@ -73,7 +73,7 @@ class TicketingOrderRepositoryTest {
         Venue venue = em.persist(EntityFixtures.venue("v3"));
         Event event = em.persist(EntityFixtures.event(user, venue, "E3", "S3"));
         Seat seat = em.persist(EntityFixtures.seat(venue, "A", "1", 1));
-        EventSeat es = em.persist(EntityFixtures.eventSeat(event, seat, SeatStatus.AVAILABLE, 0L));
+        EventSeat es = em.persist(EntityFixtures.eventSeat(EntityFixtures.vipOf(em, event), seat, SeatStatus.AVAILABLE, 0L));
         em.persist(EntityFixtures.order(event, user, "F-1", "FAILED"));
         TicketingOrder pending = TicketingOrder.pending(event, user, "P-1", java.util.List.of(es));
         em.persist(pending);
@@ -93,7 +93,7 @@ class TicketingOrderRepositoryTest {
         Venue venue = em.persist(EntityFixtures.venue("v4"));
         Event event = em.persist(EntityFixtures.event(user, venue, "E4", "S4"));
         Seat seat = em.persist(EntityFixtures.seat(venue, "A", "1", 1));
-        EventSeat es = em.persist(EntityFixtures.eventSeat(event, seat, SeatStatus.AVAILABLE, 0L));
+        EventSeat es = em.persist(EntityFixtures.eventSeat(EntityFixtures.vipOf(em, event), seat, SeatStatus.AVAILABLE, 0L));
         em.persist(TicketingOrder.pending(event, user, "P-A", java.util.List.of(es)));
         em.persist(TicketingOrder.pending(event, user, "P-B", java.util.List.of(es)));
         em.flush();
