@@ -522,11 +522,18 @@ describe("등급 색", () => {
     expect(rows).toEqual(["VIP150,000원잔여 1", "R110,000원잔여 2"]);
   });
 
-  test("좌석 화면 범례는 이 섹션의 등급들과 선점중·판매완료", async () => {
+  test("좌석 화면 범례는 이 섹션의 등급들(가격 포함)과 선점중·판매완료", async () => {
     const { user } = await open();
     await user.click(sectionEntry("B구역"));
     const legend = within(screen.getByRole("list", { name: "범례" }));
-    expect(legend.getAllByRole("listitem").map((li) => li.textContent)).toEqual(["R", "선점중", "판매완료"]);
+    expect(legend.getAllByRole("listitem").map((li) => li.textContent)).toEqual(["R110,000원", "선점중", "판매완료"]);
+  });
+
+  test("좌석 화면 범례는 좌석 맵 위 패널로 뜬다", async () => {
+    const { user } = await open();
+    await user.click(sectionEntry("B구역"));
+    const map = seatButton("A열 1번 · R").closest("svg")!.parentElement!;
+    expect(map).toContainElement(screen.getByRole("list", { name: "범례" }));
   });
 
   test("스냅샷에 grades 가 없어도(옛 캐시) 화면이 뜨고 예매 가능 좌석은 기본 색", async () => {

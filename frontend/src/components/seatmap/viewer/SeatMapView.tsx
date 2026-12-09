@@ -26,6 +26,8 @@ interface Props {
   gradeColors: Map<string, string>;
   // 섹션 테두리 색(등급 기준)
   sectionColor: string;
+  // 맵 우상단에 띄울 범례 패널
+  legend?: React.ReactNode;
 }
 
 /** 2단계: 에디터에서 배치한 위치 그대로의 좌석 맵. 진입 시 섹션이 화면에 꽉 차게 맞춘다. */
@@ -38,6 +40,7 @@ export default function SeatMapView({
   onToggle,
   gradeColors,
   sectionColor,
+  legend,
 }: Props) {
   const matched = useMemo(() => matchSectionSeats(rows, eventSeats), [rows, eventSeats]);
 
@@ -71,7 +74,7 @@ export default function SeatMapView({
   }, [svgRef]);
 
   return (
-    <MapCanvas pz={pz} cursor={pz.panning ? "grabbing" : "grab"} svgProps={svgProps}>
+    <MapCanvas pz={pz} cursor={pz.panning ? "grabbing" : "grab"} svgProps={svgProps} overlay={legend}>
       <SectionOutline section={{ ...section, color: sectionColor }} />
       {matched.map((m) => {
         const state = seatState(m, held, selected);

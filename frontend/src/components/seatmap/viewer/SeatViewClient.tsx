@@ -176,14 +176,36 @@ export default function SeatViewClient({ eventId }: { eventId: string }) {
     grades.length === 0
       ? MIXED_SECTION_COLOR
       : sectionColor(sectionGradeNames, (g) => gradeColors.get(g));
-  // 범례: 이 섹션의 등급들 + 선점중·판매완료. 등급 정보가 없으면(옛 응답) 예매가능 기본 색.
-  const legend: { label: string; color: string }[] = [
+  // 범례: 이 섹션의 등급들(가격 포함) + 선점중·판매완료. 등급 정보가 없으면(옛 응답) 예매가능 기본 색.
+  const gradeByName = new Map(grades.map((g) => [g.name, g]));
+  const legend: { label: string; color: string; price?: number }[] = [
     ...(grades.length === 0
       ? [{ label: "예매가능", color: SEAT_COLORS.available }]
-      : sectionGradeNames.map((g) => ({ label: g, color: gradeColors.get(g) ?? SEAT_COLORS.available }))),
+      : sectionGradeNames.map((g) => ({
+          label: g,
+          color: gradeColors.get(g) ?? SEAT_COLORS.available,
+          price: gradeByName.get(g)?.price,
+        }))),
     { label: "선점중", color: SEAT_COLORS.held },
     { label: "판매완료", color: SEAT_COLORS.sold },
   ];
+  // 좌석 맵 우상단에 띄워, 맵과 범례를 한 화면에서 본다.
+  const legendPanel = (
+    <ul
+      aria-label="범례"
+      className="absolute right-3 top-3 max-h-[calc(100%-4.5rem)] w-44 space-y-1 overflow-y-auto rounded-lg border border-gray-200 bg-white/95 p-2 text-xs shadow-sm backdrop-blur"
+    >
+      {legend.map((l) => (
+        <li key={l.label} className="flex items-center gap-2">
+          <span aria-hidden className="h-2.5 w-2.5 shrink-0 rounded-full" style={{ backgroundColor: l.color }} />
+          <span className="truncate font-medium text-gray-800">{l.label}</span>
+          {l.price !== undefined && (
+            <span className="ml-auto shrink-0 text-gray-500">{l.price.toLocaleString()}원</span>
+          )}
+        </li>
+      ))}
+    </ul>
+  );
 
   return (
     <div className="p-4 pb-20">
@@ -214,21 +236,10 @@ export default function SeatViewClient({ eventId }: { eventId: string }) {
             onToggle={toggleSeat}
             gradeColors={gradeColors}
             sectionColor={sectionStroke}
+            legend={legendPanel}
           />
         </div>
       )}
-      <ul aria-label="범례" className="mt-4 flex flex-wrap gap-3 text-xs text-gray-500">
-        {legend.map((l) => (
-          <li key={l.label}>
-            <span
-              aria-hidden
-              className="mr-1 inline-block h-3 w-3 rounded align-middle"
-              style={{ backgroundColor: l.color }}
-            />
-            {l.label}
-          </li>
-        ))}
-      </ul>
       {checkoutBar}
     </div>
   );
