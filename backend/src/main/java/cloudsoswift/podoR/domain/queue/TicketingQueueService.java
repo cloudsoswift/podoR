@@ -1,6 +1,7 @@
 package cloudsoswift.podoR.domain.queue;
 
 import cloudsoswift.podoR.domain.event.cache.EventTicketingDateCache;
+import cloudsoswift.podoR.domain.event.cache.EventTicketingDateCache.TicketingWindow;
 import cloudsoswift.podoR.domain.event.entity.Event;
 import cloudsoswift.podoR.domain.event.repository.EventRepository;
 import cloudsoswift.podoR.domain.queue.dto.QueueStatusResponse;
@@ -29,15 +30,22 @@ public class TicketingQueueService {
 
     /** 등록 + 하트비트 + 승격 시도 + 상태 조회(멱등). 대기 화면의 폴링 대상. */
     public QueueStatusResponse enterOrPoll(String eventId, long userSeq) {
-        // Redis 캐시로부터 이벤트의 티켓팅 시간을 조회.
+        // Redis 캐시로부터 이벤트의 예매 오픈·마감 시각을 조회.
         // 캐시가 비었거나 Redis에 문제가 있으면 DB로 폴백.
-        LocalDateTime opensAt = ticketingDateCache.get(eventId).orElseGet(() -> {
-            LocalDateTime fromDb = findEvent(eventId).getTicketingDate();
+        TicketingWindow window = ticketingDateCache.get(eventId).orElseGet(() -> {
+            Event event = findEvent(eventId);
+            TicketingWindow fromDb = new TicketingWindow(event.getTicketingDate(), event.getTicketingCloseDate());
             ticketingDateCache.put(eventId, fromDb);
             return fromDb;
         });
-        if (LocalDateTime.now().isBefore(opensAt)) {
+        LocalDateTime opensAt = window.opensAt();
+        LocalDateTime now = LocalDateTime.now();
+        if (now.isBefore(opensAt)) {
             return new QueueStatusResponse(QueueStatus.NOT_OPEN, null, null, null, opensAt);
+        }
+        // 마감 정각부터 마감(Event.isTicketingClosed 와 같은 규칙)
+        if (!now.isBefore(window.closesAt())) {
+            return new QueueStatusResponse(QueueStatus.CLOSED, null, null, null, opensAt);
         }
 
         QueueSnapshot snapshot = waitingQueue.enterOrPoll(eventId, userSeq);

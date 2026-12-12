@@ -27,23 +27,31 @@ public class EventTicketingDateCache {
         return "event:ticketingDate:" + eventId;
     }
 
+    /** 대기열 판정에 쓰는 예매 오픈·마감 시각. */
+    public record TicketingWindow(LocalDateTime opensAt, LocalDateTime closesAt) {
+    }
+
     /**
-     * 캐시된 티켓팅 시각. 값이 없거나 Redis에 문제가 있으면 빈 값을 반환.
+     * 캐시된 예매 오픈·마감 시각. 값이 없거나 Redis에 문제가 있으면 빈 값을 반환.
+     * 옛 형식(오픈 시각 하나)이나 깨진 값도 미스로 본다.
      *
      * 이때, 캐시 실패를 미스로 처리하여야, 호출부(`enterOrPoll`)가 DB로 폴백해 Redis가 없는 환경(테스트 등)에서도 정상 동작함.
      */
-    public Optional<LocalDateTime> get(String eventId) {
+    public Optional<TicketingWindow> get(String eventId) {
         try {
             String value = redis.opsForValue().get(key(eventId));
-            return value == null ? Optional.empty() : Optional.of(LocalDateTime.parse(value));
+            if (value == null) return Optional.empty();
+            String[] parts = value.split("\\|");
+            if (parts.length != 2) return Optional.empty();
+            return Optional.of(new TicketingWindow(LocalDateTime.parse(parts[0]), LocalDateTime.parse(parts[1])));
         } catch (Exception e) {
             return Optional.empty();
         }
     }
 
-    public void put(String eventId, LocalDateTime ticketingDate) {
+    public void put(String eventId, TicketingWindow window) {
         try {
-            redis.opsForValue().set(key(eventId), ticketingDate.toString(), TTL);
+            redis.opsForValue().set(key(eventId), window.opensAt() + "|" + window.closesAt(), TTL);
         } catch (Exception ignored) {
             // 캐시 실패는 무시(다음 요청이 DB로 폴백)
         }

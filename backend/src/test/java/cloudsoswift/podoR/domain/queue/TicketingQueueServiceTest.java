@@ -40,6 +40,7 @@ class TicketingQueueServiceTest {
     private Event mockEvent(LocalDateTime ticketingDate) {
         Event e = mock(Event.class);
         lenient().when(e.getTicketingDate()).thenReturn(ticketingDate);
+        lenient().when(e.getTicketingCloseDate()).thenReturn(LocalDateTime.now().plusDays(7));
         return e;
     }
 
@@ -117,7 +118,8 @@ class TicketingQueueServiceTest {
     @Test
     void 캐시에_티켓팅시각이_있으면_DB_를_조회하지_않는다() {
         LocalDateTime opensAt = LocalDateTime.now().minusMinutes(1);
-        when(ticketingDateCache.get(EVENT_ID)).thenReturn(Optional.of(opensAt));
+        when(ticketingDateCache.get(EVENT_ID)).thenReturn(Optional.of(
+                new EventTicketingDateCache.TicketingWindow(opensAt, LocalDateTime.now().plusDays(7))));
         when(waitingQueue.enterOrPoll(EVENT_ID, USER))
                 .thenReturn(new QueueSnapshot(QueueStatus.WAITING, 0L, null));
 
@@ -140,7 +142,38 @@ class TicketingQueueServiceTest {
 
         service.enterOrPoll(EVENT_ID, USER);
 
-        verify(ticketingDateCache).put(EVENT_ID, opensAt);
+        verify(ticketingDateCache).put(EVENT_ID,
+                new EventTicketingDateCache.TicketingWindow(opensAt, event.getTicketingCloseDate()));
+    }
+
+    @Test
+    void 마감_이후면_CLOSED_이고_줄을_세우지_않는다() {
+        LocalDateTime opensAt = LocalDateTime.now().minusDays(3);
+        Event event = mockEvent(opensAt);
+        when(event.getTicketingCloseDate()).thenReturn(LocalDateTime.now().minusMinutes(1));
+        when(eventRepository.findByEventIdAndDeletedDateIsNull(EVENT_ID)).thenReturn(Optional.of(event));
+
+        QueueStatusResponse r = service.enterOrPoll(EVENT_ID, USER);
+
+        assertThat(r.status()).isEqualTo(QueueStatus.CLOSED);
+        assertThat(r.opensAt()).isEqualTo(opensAt);
+        assertThat(r.position()).isNull();
+        assertThat(r.ahead()).isNull();
+        assertThat(r.passExpiresAt()).isNull();
+        verify(waitingQueue, never()).enterOrPoll(anyString(), anyLong());
+    }
+
+    @Test
+    void 마감_정각이면_CLOSED() {
+        // 캐시에 담긴 마감 시각이 이미 지났거나 지금과 같은 경우 — 정각부터 마감이다.
+        LocalDateTime now = LocalDateTime.now();
+        when(ticketingDateCache.get(EVENT_ID)).thenReturn(Optional.of(
+                new EventTicketingDateCache.TicketingWindow(now.minusDays(3), now)));
+
+        QueueStatusResponse r = service.enterOrPoll(EVENT_ID, USER);
+
+        assertThat(r.status()).isEqualTo(QueueStatus.CLOSED);
+        verify(waitingQueue, never()).enterOrPoll(anyString(), anyLong());
     }
 
     @Test

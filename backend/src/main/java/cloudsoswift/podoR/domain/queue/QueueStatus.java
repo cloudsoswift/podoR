@@ -7,5 +7,7 @@ public enum QueueStatus {
     /** 줄 서 있음. */
     WAITING,
     /** 입장권 보유 — 예매 플로우 진입 가능. */
-    ADMITTED
+    ADMITTED,
+    /** 예매 마감 이후 — 줄도 설 수 없다. */
+    CLOSED
 }
