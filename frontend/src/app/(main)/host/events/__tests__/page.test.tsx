@@ -19,6 +19,8 @@ const ev = (eventId: string, title: string): EventItem => ({
   eventType: "CONCERT",
   eventDate: "2026-12-01T19:00:00",
   ticketingDate: "2026-11-20T10:00:00",
+  ticketingCloseDate: "2026-12-01T18:30:00",
+  refundCloseDate: "2026-12-01T18:30:00",
   streamStatus: "SCHEDULED",
   createdDate: "2026-11-01T10:00:00",
   venueSeq: 1,

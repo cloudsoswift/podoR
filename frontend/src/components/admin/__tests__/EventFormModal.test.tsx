@@ -46,6 +46,8 @@ test("저장에 성공해 닫은 뒤 다시 열면 저장·취소 버튼이 활�
     eventType: "CONCERT",
     eventDate: "2026-12-24T19:00:00",
     ticketingDate: "2026-12-01T10:00:00",
+    ticketingCloseDate: "2026-12-24T18:30:00",
+    refundCloseDate: "2026-12-24T18:30:00",
     venueSeq: 1,
     venueName: "올림픽홀",
     maxSeatsPerPerson: 4,
@@ -61,4 +63,109 @@ test("저장에 성공해 닫은 뒤 다시 열면 저장·취소 버튼이 활�
 
   expect(screen.getByRole("button", { name: "저장" })).toBeEnabled();
   expect(screen.getByRole("button", { name: "취소" })).toBeEnabled();
+});
+
+describe("예매 마감·취소 마감", () => {
+  const editing = {
+    title: "공연",
+    content: null,
+    eventType: "CONCERT",
+    eventDate: "2026-12-24T19:00:00",
+    ticketingDate: "2026-12-01T10:00:00",
+    ticketingCloseDate: "2026-12-23T23:59:00",
+    refundCloseDate: "2026-12-22T12:00:00",
+    venueSeq: 1,
+    venueName: "올림픽홀",
+    maxSeatsPerPerson: 4,
+  } as unknown as Parameters<typeof EventFormModal>[0]["event"];
+
+  const showInput = () => screen.getByLabelText("공연 일시");
+  const ticketingClose = () => screen.getByLabelText("예매 마감");
+  const refundClose = () => screen.getByLabelText("취소 마감");
+
+  async function setShow(user: ReturnType<typeof userEvent.setup>, value: string) {
+    await user.clear(showInput());
+    if (value) await user.type(showInput(), value);
+  }
+
+  test("공연 일시를 입력하면 두 마감이 30분 전으로 채워진다", async () => {
+    const user = userEvent.setup();
+    render(<EventFormModal open event={null} onSubmit={jest.fn()} onCancel={jest.fn()} />);
+
+    await setShow(user, "2026-12-24T19:00");
+
+    expect(ticketingClose()).toHaveValue("2026-12-24T18:30");
+    expect(refundClose()).toHaveValue("2026-12-24T18:30");
+  });
+
+  test("직접 고친 마감도 공연 일시를 바꾸면 덮어쓴다", async () => {
+    const user = userEvent.setup();
+    render(<EventFormModal open event={null} onSubmit={jest.fn()} onCancel={jest.fn()} />);
+    await setShow(user, "2026-12-24T19:00");
+    await user.clear(ticketingClose());
+    await user.type(ticketingClose(), "2026-12-23T23:59");
+    expect(ticketingClose()).toHaveValue("2026-12-23T23:59");
+
+    await setShow(user, "2026-12-24T20:00");
+
+    expect(ticketingClose()).toHaveValue("2026-12-24T19:30");
+    expect(refundClose()).toHaveValue("2026-12-24T19:30");
+  });
+
+  test("자정을 넘겨 전날로 계산한다", async () => {
+    const user = userEvent.setup();
+    render(<EventFormModal open event={null} onSubmit={jest.fn()} onCancel={jest.fn()} />);
+
+    await setShow(user, "2026-12-25T00:10");
+
+    expect(ticketingClose()).toHaveValue("2026-12-24T23:40");
+  });
+
+  test("수정 모달은 저장된 마감으로 시작하고 그대로 전송한다", async () => {
+    const user = userEvent.setup();
+    const onSubmit = jest.fn().mockResolvedValue(undefined);
+    render(<EventFormModal open event={editing} onSubmit={onSubmit} onCancel={jest.fn()} />);
+
+    expect(ticketingClose()).toHaveValue("2026-12-23T23:59");
+    expect(refundClose()).toHaveValue("2026-12-22T12:00");
+    await user.click(screen.getByRole("button", { name: "저장" }));
+
+    expect(onSubmit).toHaveBeenCalledWith(
+      expect.objectContaining({ ticketingCloseDate: "2026-12-23T23:59", refundCloseDate: "2026-12-22T12:00" }),
+    );
+  });
+
+  test("공연 일시를 지우면 마감은 그대로다", async () => {
+    const user = userEvent.setup();
+    render(<EventFormModal open event={editing} onSubmit={jest.fn()} onCancel={jest.fn()} />);
+
+    await setShow(user, "");
+
+    expect(ticketingClose()).toHaveValue("2026-12-23T23:59");
+    expect(refundClose()).toHaveValue("2026-12-22T12:00");
+  });
+
+  test("저장 실패 시 서버 사유를 보여 준다", async () => {
+    const user = userEvent.setup();
+    const onSubmit = jest
+      .fn()
+      .mockRejectedValue({ response: { data: { detail: "취소 마감은 공연 시작보다 앞서야 합니다." } } });
+    render(<EventFormModal open event={editing} onSubmit={onSubmit} onCancel={jest.fn()} />);
+
+    await user.click(screen.getByRole("button", { name: "저장" }));
+
+    expect(await screen.findByText("취소 마감은 공연 시작보다 앞서야 합니다.")).toBeInTheDocument();
+  });
+
+  test("마감이 비면 필수 오류", async () => {
+    const user = userEvent.setup();
+    const onSubmit = jest.fn();
+    render(<EventFormModal open event={editing} onSubmit={onSubmit} onCancel={jest.fn()} />);
+
+    await user.clear(refundClose());
+    await user.click(screen.getByRole("button", { name: "저장" }));
+
+    expect(screen.getByText("제목, 유형, 일시, 공연장은 필수입니다.")).toBeInTheDocument();
+    expect(onSubmit).not.toHaveBeenCalled();
+  });
 });

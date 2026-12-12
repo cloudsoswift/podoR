@@ -10,6 +10,8 @@ export interface EventItem {
   eventType: string;
   eventDate: string;
   ticketingDate: string;
+  ticketingCloseDate: string; // 예매 마감. 이 시각부터 새 예매를 받지 않는다
+  refundCloseDate: string; // 관객 취소 마감
   streamStatus: string | null;
   createdDate: string;
   venueSeq: number;
@@ -25,6 +27,8 @@ export interface EventUpdatePayload {
   eventType: string;
   eventDate: string;
   ticketingDate: string;
+  ticketingCloseDate: string;
+  refundCloseDate: string;
   venueSeq: number;
   maxSeatsPerPerson?: number;
 }

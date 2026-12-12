@@ -2,6 +2,7 @@
 
 import { FormEvent, useEffect, useState } from "react";
 import { EventItem, EventUpdatePayload } from "@/lib/api/events";
+import { errorDetail } from "@/lib/api/ticketing";
 
 interface EventFormModalProps {
   open: boolean;
@@ -20,6 +21,17 @@ function toLocalInput(iso: string): string {
   return `${d.getFullYear()}-${pad(d.getMonth() + 1)}-${pad(d.getDate())}T${pad(d.getHours())}:${pad(d.getMinutes())}`;
 }
 
+/** 예매 마감·취소 마감의 기본값: 공연 시작 30분 전. */
+const DEFAULT_CLOSE_MINUTES_BEFORE = 30;
+
+/** "YYYY-MM-DDTHH:mm" 의 N분 전(같은 형식). 비었거나 잘못된 값이면 "". */
+function minutesBefore(local: string, minutes: number): string {
+  const d = new Date(local);
+  if (!local || Number.isNaN(d.getTime())) return "";
+  d.setMinutes(d.getMinutes() - minutes);
+  return toLocalInput(d.toISOString());
+}
+
 export default function EventFormModal({
   open,
   event,
@@ -33,6 +45,8 @@ export default function EventFormModal({
   const [eventType, setEventType] = useState("");
   const [eventDate, setEventDate] = useState("");
   const [ticketingDate, setTicketingDate] = useState("");
+  const [ticketingCloseDate, setTicketingCloseDate] = useState("");
+  const [refundCloseDate, setRefundCloseDate] = useState("");
   const [venueSeq, setVenueSeq] = useState<number | "">("");
   const [venueName, setVenueName] = useState("");
   const [maxSeatsPerPerson, setMaxSeatsPerPerson] = useState<number>(4);
@@ -47,6 +61,8 @@ export default function EventFormModal({
     setEventType(event?.eventType ?? "");
     setEventDate(event ? toLocalInput(event.eventDate) : "");
     setTicketingDate(event ? toLocalInput(event.ticketingDate) : "");
+    setTicketingCloseDate(event ? toLocalInput(event.ticketingCloseDate) : "");
+    setRefundCloseDate(event ? toLocalInput(event.refundCloseDate) : "");
     setVenueSeq(event?.venueSeq ?? "");
     setVenueName(event?.venueName ?? "");
     setMaxSeatsPerPerson(event?.maxSeatsPerPerson ?? 4);
@@ -69,9 +85,26 @@ export default function EventFormModal({
 
   if (!open) return null;
 
+  // 공연 일시를 바꿀 때마다 두 마감을 그 30분 전으로 다시 채운다(직접 고친 값도 덮어씀).
+  const changeEventDate = (value: string) => {
+    setEventDate(value);
+    const close = minutesBefore(value, DEFAULT_CLOSE_MINUTES_BEFORE);
+    if (!close) return;
+    setTicketingCloseDate(close);
+    setRefundCloseDate(close);
+  };
+
   const handleSubmit = async (e: FormEvent) => {
     e.preventDefault();
-    if (!title.trim() || !eventType.trim() || !eventDate || !ticketingDate || venueSeq === "") {
+    if (
+      !title.trim() ||
+      !eventType.trim() ||
+      !eventDate ||
+      !ticketingDate ||
+      !ticketingCloseDate ||
+      !refundCloseDate ||
+      venueSeq === ""
+    ) {
       setError("제목, 유형, 일시, 공연장은 필수입니다.");
       return;
     }
@@ -84,11 +117,14 @@ export default function EventFormModal({
         eventType: eventType.trim(),
         eventDate,
         ticketingDate,
+        ticketingCloseDate,
+        refundCloseDate,
         venueSeq: Number(venueSeq),
         maxSeatsPerPerson,
       });
-    } catch {
-      setError("저장에 실패했습니다.");
+    } catch (err) {
+      // 서버가 거절 사유를 보내면(예: 마감 시각 순서) 그대로 보여 준다.
+      setError(errorDetail(err, "저장에 실패했습니다."));
     } finally {
       // 성공해도 모달은 언마운트되지 않고 숨겨질 뿐이므로 항상 되돌린다(안 하면 다시 열 때 "저장 중..." 에 멈춤)
       setSubmitting(false);
@@ -140,21 +176,46 @@ export default function EventFormModal({
               <label className="mb-1 block text-sm font-medium text-gray-600">공연 일시 *</label>
               <input
                 type="datetime-local"
+                aria-label="공연 일시"
                 className={field}
                 value={eventDate}
-                onChange={(e) => setEventDate(e.target.value)}
+                onChange={(e) => changeEventDate(e.target.value)}
               />
             </div>
             <div>
               <label className="mb-1 block text-sm font-medium text-gray-600">티켓팅 일시 *</label>
               <input
                 type="datetime-local"
+                aria-label="티켓팅 일시"
                 className={field}
                 value={ticketingDate}
                 onChange={(e) => setTicketingDate(e.target.value)}
               />
             </div>
+            <div>
+              <label className="mb-1 block text-sm font-medium text-gray-600">예매 마감 *</label>
+              <input
+                type="datetime-local"
+                aria-label="예매 마감"
+                className={field}
+                value={ticketingCloseDate}
+                onChange={(e) => setTicketingCloseDate(e.target.value)}
+              />
+            </div>
+            <div>
+              <label className="mb-1 block text-sm font-medium text-gray-600">취소 마감 *</label>
+              <input
+                type="datetime-local"
+                aria-label="취소 마감"
+                className={field}
+                value={refundCloseDate}
+                onChange={(e) => setRefundCloseDate(e.target.value)}
+              />
+            </div>
           </div>
+          <p className="text-xs text-gray-400">
+            공연 일시를 바꾸면 예매 마감·취소 마감이 공연 30분 전으로 다시 채워집니다.
+          </p>
           <div>
             <label className="mb-1 block text-sm font-medium text-gray-600">1인 최대 좌석수 (시리즈 기준)</label>
             <input
