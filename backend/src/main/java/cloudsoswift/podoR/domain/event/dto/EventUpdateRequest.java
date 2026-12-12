@@ -13,5 +13,7 @@ public class EventUpdateRequest {
     private String eventType;
     private LocalDateTime eventDate;
     private LocalDateTime ticketingDate;
+    private LocalDateTime ticketingCloseDate; // 예매 마감
+    private LocalDateTime refundCloseDate;    // 관객 취소 마감
     private Long venueSeq;
 }

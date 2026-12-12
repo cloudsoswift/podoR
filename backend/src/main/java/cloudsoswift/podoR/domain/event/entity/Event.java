@@ -19,6 +19,8 @@ import java.time.LocalDateTime;
 @NoArgsConstructor(access = AccessLevel.PROTECTED)
 public class Event {
 
+    private static final long DEFAULT_CLOSE_MINUTES_BEFORE = 30;
+
     @Id
     @GeneratedValue(strategy = GenerationType.IDENTITY)
     private Long seq;
@@ -56,6 +58,14 @@ public class Event {
     @Column(name = "ticketing_date", nullable = false)
     private LocalDateTime ticketingDate;
 
+    /** 예매 마감. 이 시각부터 대기열 진입·좌석 선점·결제 대기 주문 생성을 막는다(공연 시작 이후일 수도 있다). */
+    @Column(name = "ticketing_close_date", nullable = false)
+    private LocalDateTime ticketingCloseDate;
+
+    /** 관객 취소 마감. 이 시각부터 관객 취소를 막는다(공연장 배치 변경 취소는 예외). */
+    @Column(name = "refund_close_date", nullable = false)
+    private LocalDateTime refundCloseDate;
+
     @Column(name = "stream_key", length = 255)
     private String streamKey;
 
@@ -81,6 +91,7 @@ public class Event {
     @Builder
     public Event(User host, String eventId, String seriesId, String title, String content,
                  String eventType, LocalDateTime eventDate, LocalDateTime ticketingDate,
+                 LocalDateTime ticketingCloseDate, LocalDateTime refundCloseDate,
                  String streamKey, StreamStatus streamStatus, Venue venue) {
         this.host = host;
         this.eventId = eventId;
@@ -90,19 +101,31 @@ public class Event {
         this.eventType = eventType;
         this.eventDate = eventDate;
         this.ticketingDate = ticketingDate;
+        // 값이 없으면 공연 30분 전(등록 화면 기본값과 같음). API 는 EventService 에서 필수로 검증한다.
+        LocalDateTime defaultClose = eventDate != null ? eventDate.minusMinutes(DEFAULT_CLOSE_MINUTES_BEFORE) : null;
+        this.ticketingCloseDate = ticketingCloseDate != null ? ticketingCloseDate : defaultClose;
+        this.refundCloseDate = refundCloseDate != null ? refundCloseDate : defaultClose;
         this.streamKey = streamKey;
         this.streamStatus = streamStatus;
         this.venue = venue;
     }
 
     public void update(String title, String content, String eventType,
-                       LocalDateTime eventDate, LocalDateTime ticketingDate, Venue venue) {
+                       LocalDateTime eventDate, LocalDateTime ticketingDate,
+                       LocalDateTime ticketingCloseDate, LocalDateTime refundCloseDate, Venue venue) {
         this.title = title;
         this.content = content;
         this.eventType = eventType;
         this.eventDate = eventDate;
         this.ticketingDate = ticketingDate;
+        this.ticketingCloseDate = ticketingCloseDate;
+        this.refundCloseDate = refundCloseDate;
         this.venue = venue;
+    }
+
+    /** 예매 마감 여부. 마감 시각 정각부터 마감이다. */
+    public boolean isTicketingClosed(LocalDateTime now) {
+        return !now.isBefore(ticketingCloseDate);
     }
 
     public void issueStreamKey(String key) {
