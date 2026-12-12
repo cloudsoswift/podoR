@@ -102,6 +102,7 @@ public class TicketingOrderService {
             throw new ResponseStatusException(HttpStatus.BAD_REQUEST, "no seats");
         }
         Event event = findEvent(eventId);
+        rejectIfTicketingClosed(event);
         String seriesId = event.getSeriesId();
 
         List<EventSeat> seats = eventSeatRepository.findAllById(seatSeqs);
@@ -120,6 +121,16 @@ public class TicketingOrderService {
             throw new ResponseStatusException(HttpStatus.CONFLICT, "이미 선점된 좌석: " + conflicts);
         }
         return new HoldResponse(seatSeqs, LocalDateTime.now().plusMinutes(5));
+    }
+
+    /**
+     * 예매 마감이 지난 회차는 새 선점·결제 대기 주문을 받지 않는다(409).
+     * 결제 확정은 막지 않는다 — 마감 전에 만든 결제 대기 주문은 끝까지 결제할 수 있어야 한다.
+     */
+    private static void rejectIfTicketingClosed(Event event) {
+        if (event.isTicketingClosed(LocalDateTime.now())) {
+            throw new ResponseStatusException(HttpStatus.CONFLICT, "예매가 마감된 회차입니다.");
+        }
     }
 
     /** 결제창 이탈 시: 지정 좌석 선점 해제. */
@@ -155,6 +166,7 @@ public class TicketingOrderService {
             throw new ResponseStatusException(HttpStatus.BAD_REQUEST, "no seats");
         }
         Event event = findEvent(eventId);
+        rejectIfTicketingClosed(event);
         String seriesId = event.getSeriesId();
         if (!seatHoldService.ownsAll(userSeq, seatSeqs)) {
             throw new ResponseStatusException(HttpStatus.CONFLICT, "선점이 만료되었거나 유효하지 않습니다.");

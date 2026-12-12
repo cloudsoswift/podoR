@@ -36,7 +36,7 @@ public class TicketingExceptionHandler {
         return pd;
     }
 
-    /** 환불 정책이 취소를 거절하면(예: 공연 시작 30분 전) 400 과 사유. */
+    /** 환불 정책이 취소를 거절하면(예: 회차의 취소 마감 이후) 400 과 사유. */
     @ExceptionHandler(CancellationNotAllowedException.class)
     public ProblemDetail handleCancellationNotAllowed(CancellationNotAllowedException e) {
         return ProblemDetail.forStatusAndDetail(HttpStatus.BAD_REQUEST, e.getMessage());
