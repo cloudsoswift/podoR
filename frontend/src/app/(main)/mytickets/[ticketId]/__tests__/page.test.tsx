@@ -171,7 +171,7 @@ test("취소가 거절되면 서버 사유를 알린다", async () => {
   stub([ticket()]);
   server.use(
     http.post(`${BASE_URL}/events/E1/order/O1/cancel`, () =>
-      HttpResponse.json({ status: 400, detail: "공연 시작 30분 전부터는 취소할 수 없습니다." }, { status: 400 }),
+      HttpResponse.json({ status: 400, detail: "취소 마감 시각이 지나 취소할 수 없습니다." }, { status: 400 }),
     ),
   );
   const alertSpy = jest.spyOn(window, "alert").mockImplementation(() => {});
@@ -182,6 +182,6 @@ test("취소가 거절되면 서버 사유를 알린다", async () => {
   await user.click(screen.getByRole("button", { name: "선택한 좌석 취소" }));
   await user.click(screen.getByRole("button", { name: "좌석 취소" }));
 
-  await waitFor(() => expect(alertSpy).toHaveBeenCalledWith("공연 시작 30분 전부터는 취소할 수 없습니다."));
+  await waitFor(() => expect(alertSpy).toHaveBeenCalledWith("취소 마감 시각이 지나 취소할 수 없습니다."));
   alertSpy.mockRestore();
 });

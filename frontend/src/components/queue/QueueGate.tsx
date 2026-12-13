@@ -177,6 +177,19 @@ export default function QueueGate({ eventId, children, pollMs = 2500, retryMs = 
         </>
       )}
 
+      {state.kind === "ready" && state.res.status === "CLOSED" && (
+        <>
+          <p className="text-lg font-semibold text-gray-900">예매가 마감된 회차입니다.</p>
+          <button
+            type="button"
+            onClick={toEvent}
+            className="mt-4 w-full rounded-lg bg-indigo-600 px-4 py-2 text-sm font-medium text-white hover:bg-indigo-700"
+          >
+            확인
+          </button>
+        </>
+      )}
+
       {state.kind === "error" && (
         <p className="text-sm text-red-600">대기열 정보를 불러오지 못했습니다.</p>
       )}

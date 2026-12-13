@@ -7,19 +7,21 @@ import cloudsoswift.podoR.domain.ticketing.entity.TicketingOrder;
 import org.junit.jupiter.api.BeforeEach;
 import org.junit.jupiter.api.Test;
 
-import java.time.Duration;
 import java.time.LocalDateTime;
 import java.util.List;
 
 import static org.assertj.core.api.Assertions.assertThat;
+import static org.mockito.Mockito.lenient;
 import static org.mockito.Mockito.mock;
 import static org.mockito.Mockito.when;
 
 class DefaultRefundPolicyTest {
 
     static final LocalDateTime SHOW = LocalDateTime.of(2026, 12, 1, 19, 0);
+    // 공연 30분 전과 다르게 잡아, 공통 규칙이 아니라 회차 값을 쓰는지 드러나게 한다.
+    static final LocalDateTime REFUND_CLOSE = LocalDateTime.of(2026, 12, 1, 17, 0);
 
-    DefaultRefundPolicy policy = new DefaultRefundPolicy(new RefundProperties(Duration.ofMinutes(30)));
+    DefaultRefundPolicy policy = new DefaultRefundPolicy();
     TicketingOrder order;
     TicketingItem a;
     TicketingItem b;
@@ -28,7 +30,8 @@ class DefaultRefundPolicyTest {
     @BeforeEach
     void setUp() {
         Event event = mock(Event.class);
-        when(event.getEventDate()).thenReturn(SHOW);
+        lenient().when(event.getEventDate()).thenReturn(SHOW);
+        when(event.getRefundCloseDate()).thenReturn(REFUND_CLOSE);
         order = TicketingOrder.builder().event(event).orderNumber("O1").totalPrice(30000).status("PAID").build();
         a = TicketingItem.builder().section("A구역").rowNumber("A").seatNumber(1).seatGrade("VIP").price(10000).build();
         b = TicketingItem.builder().section("A구역").rowNumber("A").seatNumber(2).seatGrade("VIP").price(20000).build();
@@ -39,7 +42,7 @@ class DefaultRefundPolicyTest {
 
     @Test
     void 마감_전_관객_취소는_전액() {
-        RefundDecision d = policy.evaluate(order, items, CancelReason.USER, LocalDateTime.of(2026, 12, 1, 18, 29));
+        RefundDecision d = policy.evaluate(order, items, CancelReason.USER, LocalDateTime.of(2026, 12, 1, 16, 59));
 
         assertThat(d.allowed()).isTrue();
         assertThat(d.refundOf(a)).isEqualTo(10000);
@@ -48,10 +51,10 @@ class DefaultRefundPolicyTest {
 
     @Test
     void 마감_정각이면_거절() {
-        RefundDecision d = policy.evaluate(order, items, CancelReason.USER, LocalDateTime.of(2026, 12, 1, 18, 30));
+        RefundDecision d = policy.evaluate(order, items, CancelReason.USER, LocalDateTime.of(2026, 12, 1, 17, 0));
 
         assertThat(d.allowed()).isFalse();
-        assertThat(d.deniedMessage()).isEqualTo("공연 시작 30분 전부터는 취소할 수 없습니다.");
+        assertThat(d.deniedMessage()).isEqualTo("취소 마감 시각이 지나 취소할 수 없습니다.");
     }
 
     @Test
@@ -72,6 +75,6 @@ class DefaultRefundPolicyTest {
 
     @Test
     void 관객_취소_마감_시각() {
-        assertThat(policy.userCancelDeadline(order)).isEqualTo(LocalDateTime.of(2026, 12, 1, 18, 30));
+        assertThat(policy.userCancelDeadline(order)).isEqualTo(REFUND_CLOSE);
     }
 }

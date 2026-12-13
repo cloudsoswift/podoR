@@ -186,6 +186,18 @@ class PaymentConfirmServiceTest {
     }
 
     @Test
+    void confirm_은_마감_후에도_막지_않는다() {
+        // 마감 전에 만든 결제 대기 주문은 마감 뒤에도 확정할 수 있어야 한다(결제 도중 막히지 않게).
+        Event closed = eventRepository.findById(event.getSeq()).orElseThrow();
+        assertThat(closed.isTicketingClosed(LocalDateTime.now())).isTrue();
+
+        service.confirm(EVENT_ID, user.getSeq(), orderNumber, PAYMENT_KEY, amount);
+
+        assertThat(order().getStatus()).isEqualTo(TicketingOrder.STATUS_PAID);
+        assertThat(seatStatuses()).containsOnly(SeatStatus.SOLD);
+    }
+
+    @Test
     void 같은_paymentKey_로_다시_확정하면_성공하고_승인은_한번뿐() {
         service.confirm(EVENT_ID, user.getSeq(), orderNumber, PAYMENT_KEY, amount);
 

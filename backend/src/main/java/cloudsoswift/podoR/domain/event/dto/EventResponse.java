@@ -15,6 +15,8 @@ public class EventResponse {
     private String eventType;
     private LocalDateTime eventDate;
     private LocalDateTime ticketingDate;
+    private LocalDateTime ticketingCloseDate;
+    private LocalDateTime refundCloseDate;
     private String streamStatus;
     private LocalDateTime createdDate;
     private Long venueSeq;
@@ -32,6 +34,8 @@ public class EventResponse {
         this.eventType = event.getEventType();
         this.eventDate = event.getEventDate();
         this.ticketingDate = event.getTicketingDate();
+        this.ticketingCloseDate = event.getTicketingCloseDate();
+        this.refundCloseDate = event.getRefundCloseDate();
         this.streamStatus = event.getStreamStatus() != null ? event.getStreamStatus().name() : null;
         this.createdDate = event.getCreatedDate();
         this.venueSeq = event.getVenue().getSeq();

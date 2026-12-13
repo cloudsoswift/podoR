@@ -1,7 +1,7 @@
 import apiClient from "@/lib/axios";
 import { useAuthStore } from "@/store/authStore";
 
-export type QueueStatus = "NOT_OPEN" | "WAITING" | "ADMITTED";
+export type QueueStatus = "NOT_OPEN" | "WAITING" | "ADMITTED" | "CLOSED";
 
 /** 상태에 따라 유효한 필드가 다르다. 무관한 필드는 null 이거나 없다. */
 export interface QueueStatusResponse {

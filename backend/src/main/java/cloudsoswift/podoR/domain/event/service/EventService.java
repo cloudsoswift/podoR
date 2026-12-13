@@ -17,9 +17,12 @@ import cloudsoswift.podoR.domain.venue.repository.VenueRepository;
 import lombok.RequiredArgsConstructor;
 import org.springframework.data.domain.Page;
 import org.springframework.data.domain.Pageable;
+import org.springframework.http.HttpStatus;
 import org.springframework.stereotype.Service;
 import org.springframework.transaction.annotation.Transactional;
+import org.springframework.web.server.ResponseStatusException;
 
+import java.time.LocalDateTime;
 import java.util.UUID;
 
 @Service
@@ -62,6 +65,8 @@ public class EventService {
 
     @Transactional
     public EventResponse create(Long userSeq, EventCreateRequest request) {
+        validateDates(request.getEventDate(), request.getTicketingDate(),
+                request.getTicketingCloseDate(), request.getRefundCloseDate());
         User host = userService.findBySeq(userSeq);
         Venue venue = findVenue(request.getVenueSeq());
         Event event = Event.builder()
@@ -73,6 +78,8 @@ public class EventService {
                 .eventType(request.getEventType())
                 .eventDate(request.getEventDate())
                 .ticketingDate(request.getTicketingDate())
+                .ticketingCloseDate(request.getTicketingCloseDate())
+                .refundCloseDate(request.getRefundCloseDate())
                 .streamStatus(StreamStatus.SCHEDULED)
                 .venue(venue)
                 .build();
@@ -89,9 +96,12 @@ public class EventService {
     @Transactional
     public EventResponse update(String eventId, EventUpdateRequest request) {
         Event event = findActiveEvent(eventId);
+        validateDates(request.getEventDate(), request.getTicketingDate(),
+                request.getTicketingCloseDate(), request.getRefundCloseDate());
         Venue venue = findVenue(request.getVenueSeq());
         event.update(request.getTitle(), request.getContent(), request.getEventType(),
-                request.getEventDate(), request.getTicketingDate(), venue);
+                request.getEventDate(), request.getTicketingDate(),
+                request.getTicketingCloseDate(), request.getRefundCloseDate(), venue);
         // 대기열 폴링이 티켓팅 시각을 캐시에서 읽으므로, 바뀌었으면 즉시 비운다(안 비우면 TTL 만큼 옛 값).
         ticketingDateCache.evict(eventId);
         return new EventResponse(event);
@@ -101,6 +111,27 @@ public class EventService {
     public void delete(String eventId) {
         findActiveEvent(eventId).softDelete();
         ticketingDateCache.evict(eventId);
+    }
+
+    /**
+     * 예매 오픈 < 예매 마감(공연 시작 이후 허용), 관객 취소 마감 < 공연 시작.
+     * 예매 마감과 취소 마감의 앞뒤는 정하지 않는다(전날 취소 마감·당일 예매 마감 등).
+     */
+    private void validateDates(LocalDateTime eventDate, LocalDateTime ticketingDate,
+                               LocalDateTime ticketingCloseDate, LocalDateTime refundCloseDate) {
+        if (ticketingCloseDate == null || refundCloseDate == null) {
+            throw badRequest("예매 마감·취소 마감 시각은 필수입니다.");
+        }
+        if (ticketingDate != null && !ticketingCloseDate.isAfter(ticketingDate)) {
+            throw badRequest("예매 마감은 예매 오픈보다 뒤여야 합니다.");
+        }
+        if (eventDate != null && !refundCloseDate.isBefore(eventDate)) {
+            throw badRequest("취소 마감은 공연 시작보다 앞서야 합니다.");
+        }
+    }
+
+    private static ResponseStatusException badRequest(String reason) {
+        return new ResponseStatusException(HttpStatus.BAD_REQUEST, reason);
     }
 
     private Event findActiveEvent(String eventId) {

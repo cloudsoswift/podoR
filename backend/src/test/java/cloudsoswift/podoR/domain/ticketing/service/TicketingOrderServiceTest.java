@@ -14,7 +14,6 @@ import cloudsoswift.podoR.domain.seatview.cache.SeatViewSnapshotCache;
 import cloudsoswift.podoR.domain.ticketing.cancel.CancellationNotAllowedException;
 import cloudsoswift.podoR.domain.ticketing.cancel.CancellationService;
 import cloudsoswift.podoR.domain.ticketing.cancel.DefaultRefundPolicy;
-import cloudsoswift.podoR.domain.ticketing.cancel.RefundProperties;
 import cloudsoswift.podoR.domain.ticketing.dto.PreparedOrderResponse;
 import cloudsoswift.podoR.domain.ticketing.dto.SeatQuotaResponse;
 import cloudsoswift.podoR.domain.ticketing.entity.Payment;
@@ -65,7 +64,7 @@ class TicketingOrderServiceTest {
     @Mock WaitingQueueService waitingQueue;
     MockPaymentGateway gateway = new MockPaymentGateway();
     @Spy CancellationService cancellationService = new CancellationService(
-            new DefaultRefundPolicy(new RefundProperties(Duration.ofMinutes(30))), gateway);
+            new DefaultRefundPolicy(), gateway);
 
     @Spy PaymentProperties paymentProperties = new PaymentProperties("mock", Duration.ofMinutes(15), null);
 
@@ -82,6 +81,8 @@ class TicketingOrderServiceTest {
         lenient().when(e.getEventId()).thenReturn(EVENT_ID);
         lenient().when(e.getTitle()).thenReturn("공연");
         lenient().when(e.getEventDate()).thenReturn(LocalDateTime.now().plusDays(7));
+        lenient().when(e.getRefundCloseDate()).thenReturn(LocalDateTime.now().plusDays(7).minusMinutes(30));
+        lenient().when(e.isTicketingClosed(any())).thenReturn(false);
         return e;
     }
 
@@ -101,6 +102,38 @@ class TicketingOrderServiceTest {
         EventSeries series = mock(EventSeries.class);
         lenient().when(series.getMaxSeatsPerPerson()).thenReturn(max);
         when(eventSeriesRepository.findBySeriesId(SERIES)).thenReturn(Optional.of(series));
+    }
+
+    @Test
+    void hold_마감된_회차면_409() {
+        Event event = mockEvent();
+        when(event.isTicketingClosed(any())).thenReturn(true);
+        when(eventRepository.findByEventIdAndDeletedDateIsNull(EVENT_ID)).thenReturn(Optional.of(event));
+
+        assertThatThrownBy(() -> service.hold(EVENT_ID, USER, List.of(1L)))
+                .isInstanceOf(ResponseStatusException.class)
+                .satisfies(e -> {
+                    ResponseStatusException ex = (ResponseStatusException) e;
+                    assertThat(ex.getStatusCode().value()).isEqualTo(409);
+                    assertThat(ex.getReason()).isEqualTo("예매가 마감된 회차입니다.");
+                });
+        verify(seatHoldService, never()).tryHoldAll(anyLong(), anyString(), anyList());
+    }
+
+    @Test
+    void prepareOrder_마감된_회차면_409() {
+        Event event = mockEvent();
+        when(event.isTicketingClosed(any())).thenReturn(true);
+        when(eventRepository.findByEventIdAndDeletedDateIsNull(EVENT_ID)).thenReturn(Optional.of(event));
+
+        assertThatThrownBy(() -> service.prepareOrder(EVENT_ID, USER, List.of(1L)))
+                .isInstanceOf(ResponseStatusException.class)
+                .satisfies(e -> {
+                    ResponseStatusException ex = (ResponseStatusException) e;
+                    assertThat(ex.getStatusCode().value()).isEqualTo(409);
+                    assertThat(ex.getReason()).isEqualTo("예매가 마감된 회차입니다.");
+                });
+        verify(ticketingOrderRepository, never()).save(any());
     }
 
     @Test
@@ -568,7 +601,7 @@ class TicketingOrderServiceTest {
     @Test
     void 마감_후_취소는_거절하고_아무것도_바꾸지_않는다() {
         Event event = mockEvent();
-        when(event.getEventDate()).thenReturn(LocalDateTime.now().plusMinutes(10));
+        when(event.getRefundCloseDate()).thenReturn(LocalDateTime.now().minusMinutes(1));
         TicketingOrder order = paidOrder(event, paidItem(11L, mockSeat(1L, event, SeatStatus.SOLD, 10000), 10000));
 
         assertThatThrownBy(() -> service.cancelItems(USER, "O1", List.of(11L)))
@@ -581,11 +614,11 @@ class TicketingOrderServiceTest {
     @Test
     void getMyOrder_취소_마감을_담는다() {
         Event event = mockEvent();
-        LocalDateTime show = LocalDateTime.of(2026, 12, 1, 19, 0);
-        when(event.getEventDate()).thenReturn(show);
+        LocalDateTime refundClose = LocalDateTime.of(2026, 11, 30, 23, 59);
+        when(event.getRefundCloseDate()).thenReturn(refundClose);
         when(event.getVenue()).thenReturn(Venue.builder().name("v").address("a").build());
         paidOrder(event, paidItem(11L, mockSeat(1L, event, SeatStatus.SOLD, 10000), 10000));
 
-        assertThat(service.getMyOrder(USER, "O1").getCancellableUntil()).isEqualTo(show.minusMinutes(30));
+        assertThat(service.getMyOrder(USER, "O1").getCancellableUntil()).isEqualTo(refundClose);
     }
 }

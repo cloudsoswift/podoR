@@ -8,7 +8,6 @@ import cloudsoswift.podoR.domain.seat.repository.SeatRepository;
 import cloudsoswift.podoR.domain.seatview.cache.SeatViewSnapshotCache;
 import cloudsoswift.podoR.domain.ticketing.cancel.CancellationService;
 import cloudsoswift.podoR.domain.ticketing.cancel.DefaultRefundPolicy;
-import cloudsoswift.podoR.domain.ticketing.cancel.RefundProperties;
 import cloudsoswift.podoR.domain.ticketing.entity.Payment;
 import cloudsoswift.podoR.domain.ticketing.entity.TicketingOrder;
 import cloudsoswift.podoR.domain.ticketing.payment.MockPaymentGateway;
@@ -24,7 +23,6 @@ import org.springframework.beans.factory.annotation.Autowired;
 import org.springframework.boot.data.jpa.test.autoconfigure.DataJpaTest;
 import org.springframework.boot.jdbc.test.autoconfigure.AutoConfigureTestDatabase;
 import org.springframework.boot.jpa.test.autoconfigure.TestEntityManager;
-import org.springframework.boot.context.properties.EnableConfigurationProperties;
 import org.springframework.context.annotation.Import;
 import org.springframework.test.context.bean.override.mockito.MockitoBean;
 import org.springframework.test.util.ReflectionTestUtils;
@@ -42,7 +40,6 @@ import static org.mockito.Mockito.verify;
 @DataJpaTest
 @AutoConfigureTestDatabase(replace = AutoConfigureTestDatabase.Replace.NONE)
 @Import({VenueSeatmapService.class, CancellationService.class, DefaultRefundPolicy.class, MockPaymentGateway.class})
-@EnableConfigurationProperties(RefundProperties.class)
 // 취소가 실제로 적용되는 케이스는 주문별 REQUIRES_NEW 가 커밋돼야 해서 VenueSeatmapRefundTest 에 있다.
 class VenueSeatmapServiceTest {
 

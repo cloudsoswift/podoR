@@ -38,6 +38,11 @@ const notOpen = (opensInMs: number): QueueStatusResponse => ({
   opensAt: iso(NOW + opensInMs),
 });
 
+const closed = (): QueueStatusResponse => ({
+  status: "CLOSED",
+  opensAt: iso(NOW - 86_400_000),
+});
+
 function httpError(status: number) {
   return new AxiosError("fail", "ERR_BAD_RESPONSE", undefined, undefined, {
     status,
@@ -328,4 +333,27 @@ describe("반납", () => {
     expect(mockedKeepalive).not.toHaveBeenCalled();
     expect(mockedLeave).not.toHaveBeenCalled();
   });
+});
+
+test("마감된 회차면 마감 안내를 보여주고 더 폴링하지 않는다", async () => {
+  mockedEnter.mockResolvedValue(closed());
+
+  renderGate();
+  await flush();
+
+  expect(screen.getByText("예매가 마감된 회차입니다.")).toBeInTheDocument();
+  expect(screen.queryByText("좌석 화면")).not.toBeInTheDocument();
+  await advance(60_000);
+  expect(mockedEnter).toHaveBeenCalledTimes(1);
+});
+
+test("마감 안내의 확인을 누르면 공연 상세로 이동한다", async () => {
+  mockedEnter.mockResolvedValue(closed());
+  const user = userEvent.setup({ advanceTimers: jest.advanceTimersByTime });
+
+  renderGate();
+  await flush();
+  await user.click(screen.getByRole("button", { name: "확인" }));
+
+  expect(mockPush).toHaveBeenCalledWith("/events/E1");
 });

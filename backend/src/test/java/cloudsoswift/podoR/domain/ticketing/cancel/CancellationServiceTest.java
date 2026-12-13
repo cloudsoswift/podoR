@@ -11,12 +11,12 @@ import org.junit.jupiter.api.BeforeEach;
 import org.junit.jupiter.api.Test;
 import org.springframework.test.util.ReflectionTestUtils;
 
-import java.time.Duration;
 import java.time.LocalDateTime;
 import java.util.List;
 
 import static org.assertj.core.api.Assertions.assertThat;
 import static org.assertj.core.api.Assertions.assertThatThrownBy;
+import static org.mockito.Mockito.lenient;
 import static org.mockito.Mockito.mock;
 import static org.mockito.Mockito.when;
 
@@ -28,7 +28,7 @@ class CancellationServiceTest {
 
     MockPaymentGateway gateway = new MockPaymentGateway();
     CancellationService service = new CancellationService(
-            new DefaultRefundPolicy(new RefundProperties(Duration.ofMinutes(30))), gateway);
+            new DefaultRefundPolicy(), gateway);
     TicketingOrder order;
     TicketingItem a;
     TicketingItem b;
@@ -37,7 +37,8 @@ class CancellationServiceTest {
     @BeforeEach
     void setUp() {
         Event event = mock(Event.class);
-        when(event.getEventDate()).thenReturn(SHOW);
+        lenient().when(event.getEventDate()).thenReturn(SHOW);
+        when(event.getRefundCloseDate()).thenReturn(SHOW.minusMinutes(30));
         order = TicketingOrder.builder().event(event).orderNumber("O1").totalPrice(30000).status("PAID").build();
         a = item(1, 10000);
         b = item(2, 20000);
@@ -79,7 +80,7 @@ class CancellationServiceTest {
     void 마감_후면_CancellationNotAllowedException_이고_아무것도_바뀌지_않는다() {
         assertThatThrownBy(() -> service.cancel(order, List.of(a), CancelReason.USER, AFTER_DEADLINE))
                 .isInstanceOf(CancellationNotAllowedException.class)
-                .hasMessage("공연 시작 30분 전부터는 취소할 수 없습니다.");
+                .hasMessage("취소 마감 시각이 지나 취소할 수 없습니다.");
 
         assertThat(a.isActive()).isTrue();
         assertThat(order.getStatus()).isEqualTo("PAID");
