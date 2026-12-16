@@ -200,8 +200,11 @@ public class VenueSeatmapService {
 
     private EventSeatCleanup planCleanup(List<Seat> retired) {
         if (retired.isEmpty()) return new EventSeatCleanup(List.of(), List.of());
-        List<EventSeat> eventSeats = eventSeatRepository.findAllBySeatSeqIn(
-                retired.stream().map(Seat::getSeq).toList());
+        List<Long> seatSeqs = retired.stream().map(Seat::getSeq).toList();
+        // 회차 좌석을 먼저 잠근 뒤 예매 항목을 읽는다. 잠금 뒤 읽기는(READ COMMITTED) 그 사이 커밋된 항목까지 보고,
+        // 이후 이 회차 좌석을 참조하는 새 예매 항목 INSERT 는 저장이 끝날 때까지 기다린다(끝나면 FK 위반으로 실패).
+        eventSeatRepository.lockBySeatSeqs(seatSeqs);
+        List<EventSeat> eventSeats = eventSeatRepository.findAllBySeatSeqIn(seatSeqs);
         List<TicketingItem> items = eventSeats.isEmpty() ? List.of()
                 : ticketingItemRepository.findAllByEventSeatSeqIn(eventSeats.stream().map(EventSeat::getSeq).toList());
         return new EventSeatCleanup(eventSeats, items);

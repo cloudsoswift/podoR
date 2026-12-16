@@ -3,6 +3,7 @@ package cloudsoswift.podoR.domain.venue.service;
 import cloudsoswift.podoR.domain.event.entity.Event;
 import cloudsoswift.podoR.domain.event.entity.EventSeat;
 import cloudsoswift.podoR.domain.event.entity.SeatStatus;
+import cloudsoswift.podoR.domain.event.repository.EventSeatRepository;
 import cloudsoswift.podoR.domain.seat.entity.Seat;
 import cloudsoswift.podoR.domain.seat.repository.SeatRepository;
 import cloudsoswift.podoR.domain.seatview.cache.SeatViewSnapshotCache;
@@ -19,12 +20,14 @@ import cloudsoswift.podoR.domain.venue.entity.Venue;
 import cloudsoswift.podoR.support.EntityFixtures;
 import org.junit.jupiter.api.BeforeEach;
 import org.junit.jupiter.api.Test;
+import org.mockito.InOrder;
 import org.springframework.beans.factory.annotation.Autowired;
 import org.springframework.boot.data.jpa.test.autoconfigure.DataJpaTest;
 import org.springframework.boot.jdbc.test.autoconfigure.AutoConfigureTestDatabase;
 import org.springframework.boot.jpa.test.autoconfigure.TestEntityManager;
 import org.springframework.context.annotation.Import;
 import org.springframework.test.context.bean.override.mockito.MockitoBean;
+import org.springframework.test.context.bean.override.mockito.MockitoSpyBean;
 import org.springframework.test.util.ReflectionTestUtils;
 
 import java.time.LocalDateTime;
@@ -35,6 +38,10 @@ import java.util.stream.Collectors;
 
 import static org.assertj.core.api.Assertions.assertThat;
 import static org.assertj.core.api.Assertions.assertThatThrownBy;
+import static org.mockito.ArgumentMatchers.any;
+import static org.mockito.ArgumentMatchers.anyCollection;
+import static org.mockito.Mockito.inOrder;
+import static org.mockito.Mockito.never;
 import static org.mockito.Mockito.verify;
 
 @DataJpaTest
@@ -47,6 +54,7 @@ class VenueSeatmapServiceTest {
     @Autowired VenueSeatmapService service;
     @Autowired SeatRepository seatRepository;
     @MockitoBean SeatViewSnapshotCache snapshotCache;
+    @MockitoSpyBean EventSeatRepository eventSeatRepository;
 
     User user;
     Venue venue;
@@ -249,6 +257,30 @@ class VenueSeatmapServiceTest {
             assertThat(i.getEventSeat()).isNull();
         });
         assertThat(eventSeatCount()).isZero();
+    }
+
+    @Test
+    void 정리_대상_좌석은_잠근_뒤에_읽는다() {
+        save(seat("A구역", "k1", "A", 1));
+        Event e = eventAt("E1", LocalDateTime.now().plusDays(10));
+        em.persist(EntityFixtures.eventSeat(EntityFixtures.vipOf(em, e), seatAt("A", 1), SeatStatus.AVAILABLE, 0L));
+        em.flush();
+        em.clear();
+
+        save(off("A구역", "k1", "A", 1));
+
+        InOrder order = inOrder(eventSeatRepository);
+        order.verify(eventSeatRepository).lockBySeatSeqs(anyCollection());
+        order.verify(eventSeatRepository).findAllBySeatSeqIn(anyCollection());
+    }
+
+    @Test
+    void 정리_대상이_없으면_잠금_쿼리를_부르지_않는다() {
+        save(seat("A구역", "k1", "A", 1));
+
+        save(seat("A구역", "k1", "A", 1));
+
+        verify(eventSeatRepository, never()).lockBySeatSeqs(any());
     }
 
     @Test
