@@ -117,7 +117,7 @@ public class VenueSeatmapService {
         List<Seat> retired = new ArrayList<>(removed);
         retired.addAll(turnedOff);
         EventSeatCleanup cleanup = planCleanup(retired);
-        cleanup.requireConfirmation(request.getConfirmedCancelSeatCount());
+        cleanup.requireConfirmation(request.getConfirmedCancelItemSeqs());
 
         // 3) 레이아웃 upsert
         boolean layoutSaved = false;
@@ -232,9 +232,11 @@ public class VenueSeatmapService {
                     .toList();
         }
 
-        /** 취소할 좌석이 있는데 관리자가 확인한 수와 다르면 409. */
-        void requireConfirmation(Integer confirmed) {
-            if (toCancel.isEmpty() || Integer.valueOf(toCancel.size()).equals(confirmed)) return;
+        /** 취소할 예매가 있는데 관리자가 확인한 항목 ID 집합과 다르면 409(새 미리보기). 순서·중복은 보지 않는다. */
+        void requireConfirmation(List<Long> confirmed) {
+            if (toCancel.isEmpty()) return;
+            List<Long> cancelItemSeqs = toCancel.stream().map(TicketingItem::getSeq).sorted().toList();
+            if (confirmed != null && new HashSet<>(confirmed).equals(new HashSet<>(cancelItemSeqs))) return;
             Map<Event, List<TicketingItem>> byEvent = new LinkedHashMap<>();
             for (TicketingItem i : toCancel) {
                 byEvent.computeIfAbsent(i.getTicketingOrder().getEvent(), k -> new ArrayList<>()).add(i);
@@ -244,7 +246,7 @@ public class VenueSeatmapService {
                     e.getEventId(), e.getTitle(), e.getEventDate(), list.size())));
             long orders = toCancel.stream().map(TicketingItem::getTicketingOrder).distinct().count();
             throw new SeatmapCancelConfirmRequiredException(
-                    new SeatmapCancelPreview(toCancel.size(), (int) orders, events));
+                    new SeatmapCancelPreview(toCancel.size(), (int) orders, cancelItemSeqs, events));
         }
 
         void apply() {

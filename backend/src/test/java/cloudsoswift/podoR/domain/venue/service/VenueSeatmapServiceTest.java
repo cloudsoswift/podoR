@@ -77,7 +77,7 @@ class VenueSeatmapServiceTest {
         save(null, seats);
     }
 
-    void save(Integer confirmed, SeatItem... seats) {
+    void save(List<Long> confirmed, SeatItem... seats) {
         service.register(venue.getSeq(), new VenueSeatmapRequest("{}", List.of(seats), confirmed));
         em.flush();
         em.clear();
@@ -227,19 +227,42 @@ class VenueSeatmapServiceTest {
         assertThat(eventSeatCount()).isEqualTo(1);
     }
 
+    /** 회차 e 주문의 (유일한) 예매 항목 seq. */
+    Long itemSeq(TicketingOrder o) {
+        return em.getEntityManager().createQuery(
+                "SELECT i.seq FROM TicketingItem i WHERE i.ticketingOrder.seq = :o", Long.class)
+                .setParameter("o", o.getSeq()).getSingleResult();
+    }
+
     @Test
-    void 확인수가_다르면_409() {
+    void 확인_목록이_다르면_409() {
         save(seat("A구역", "k1", "A", 1), seat("A구역", "k1", "A", 2));
         Event e = eventAt("E1", LocalDateTime.now().plusDays(10));
-        book(e, "O1", seatAt("A", 1));
-        book(e, "O2", seatAt("A", 2));
+        Long i1 = itemSeq(book(e, "O1", seatAt("A", 1)));
+        Long i2 = itemSeq(book(e, "O2", seatAt("A", 2)));
 
         assertThatThrownBy(() -> service.register(venue.getSeq(), new VenueSeatmapRequest(
-                "{}", List.of(off("A구역", "k1", "A", 1), off("A구역", "k1", "A", 2)), 1)))
+                "{}", List.of(off("A구역", "k1", "A", 1), off("A구역", "k1", "A", 2)), List.of(i1))))
                 .isInstanceOfSatisfying(SeatmapCancelConfirmRequiredException.class, ex -> {
                     assertThat(ex.getPreview().getCancelSeatCount()).isEqualTo(2);
                     assertThat(ex.getPreview().getCancelOrderCount()).isEqualTo(2);
+                    assertThat(ex.getPreview().getCancelItemSeqs()).containsExactly(Math.min(i1, i2), Math.max(i1, i2));
                 });
+    }
+
+    @Test
+    void 확인_개수는_같아도_ID가_다르면_409() {
+        save(seat("A구역", "k1", "A", 1), seat("A구역", "k1", "A", 2));
+        Event e = eventAt("E1", LocalDateTime.now().plusDays(10));
+        TicketingOrder o1 = book(e, "O1", seatAt("A", 1));
+        TicketingOrder o2 = book(e, "O2", seatAt("A", 2));
+
+        assertThatThrownBy(() -> service.register(venue.getSeq(), new VenueSeatmapRequest(
+                "{}", List.of(off("A구역", "k1", "A", 1), off("A구역", "k1", "A", 2)), List.of(itemSeq(o1), 999L))))
+                .isInstanceOf(SeatmapCancelConfirmRequiredException.class);
+        em.clear();
+        assertThat(reload(o1).getStatus()).isEqualTo("PAID");
+        assertThat(reload(o2).getStatus()).isEqualTo("PAID");
     }
 
     @Test

@@ -7,7 +7,7 @@ import java.util.List;
 
 /**
  * 좌석맵 저장으로 취소될 예매 미리보기(409 본문).
- * 관리자가 확인한 cancelSeatCount 를 confirmedCancelSeatCount 로 다시 보내야 저장된다.
+ * 관리자가 확인한 cancelItemSeqs 를 confirmedCancelItemSeqs 로 다시 보내야 저장된다.
  */
 @Getter
 public class SeatmapCancelPreview {
@@ -16,11 +16,15 @@ public class SeatmapCancelPreview {
     private final String code = CODE;
     private final int cancelSeatCount;
     private final int cancelOrderCount;
+    // 취소될 예매 항목 ID(오름차순). 확인 요청에 그대로 돌려보낸다.
+    private final List<Long> cancelItemSeqs;
     private final List<EventItem> events;
 
-    public SeatmapCancelPreview(int cancelSeatCount, int cancelOrderCount, List<EventItem> events) {
+    public SeatmapCancelPreview(int cancelSeatCount, int cancelOrderCount, List<Long> cancelItemSeqs,
+                                List<EventItem> events) {
         this.cancelSeatCount = cancelSeatCount;
         this.cancelOrderCount = cancelOrderCount;
+        this.cancelItemSeqs = cancelItemSeqs;
         this.events = events;
     }
 

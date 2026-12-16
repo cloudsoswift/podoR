@@ -121,7 +121,7 @@ class VenueSeatmapRefundTest {
         return new SeatItem("A구역", "k1", row, number, false);
     }
 
-    void save(String layoutJson, Integer confirmed, SeatItem... seats) {
+    void save(String layoutJson, List<Long> confirmed, SeatItem... seats) {
         service.register(venue.getSeq(), new VenueSeatmapRequest(layoutJson, List.of(seats), confirmed));
     }
 
@@ -144,6 +144,12 @@ class VenueSeatmapRefundTest {
         paymentRepository.save(payment);
     }
 
+    /** 주문 orderNo 에서 좌석 번호 seatNumber 의 예매 항목 seq. */
+    Long item(String orderNo, int seatNumber) {
+        return order(orderNo).getItems().stream()
+                .filter(i -> i.getSeatNumber() == seatNumber).findFirst().orElseThrow().getSeq();
+    }
+
     TicketingOrder order(String orderNo) {
         return orderRepository.findDetailByOrderNumber(orderNo).orElseThrow();
     }
@@ -162,7 +168,7 @@ class VenueSeatmapRefundTest {
         book("VR-O2", "pk-2", seatAt("A", 2));
         gateway.failCancelFor("pk-2", "PROVIDER_ERROR", "일시적인 오류입니다.");
 
-        assertThatThrownBy(() -> save("{\"v\":2}", 2, off("A", 1), off("A", 2)))
+        assertThatThrownBy(() -> save("{\"v\":2}", List.of(item("VR-O1", 1), item("VR-O2", 2)), off("A", 1), off("A", 2)))
                 .isInstanceOfSatisfying(RefundFailedException.class, e -> {
                     assertThat(e.getFailures()).containsExactly(
                             FailedRefund.pg("VR-O2", "VR-EVT", "PROVIDER_ERROR", "일시적인 오류입니다."));
@@ -195,12 +201,12 @@ class VenueSeatmapRefundTest {
         book("VR-O1", "pk-1", seatAt("A", 1));
         book("VR-O2", "pk-2", seatAt("A", 2));
         gateway.failCancelFor("pk-2", "PROVIDER_ERROR", "일시적인 오류입니다.");
-        assertThatThrownBy(() -> save("{\"v\":2}", 2, off("A", 1), off("A", 2)))
+        assertThatThrownBy(() -> save("{\"v\":2}", List.of(item("VR-O1", 1), item("VR-O2", 2)), off("A", 1), off("A", 2)))
                 .isInstanceOf(RefundFailedException.class);
         gateway.reset();
 
-        // 성공한 주문은 더 이상 활성 항목이 아니라 확인 수가 1로 줄어든다
-        save("{\"v\":2}", 1, off("A", 1), off("A", 2));
+        // 성공한 주문은 더 이상 활성 항목이 아니라 확인 목록에서 빠진다
+        save("{\"v\":2}", List.of(item("VR-O2", 2)), off("A", 1), off("A", 2));
 
         assertThat(gateway.cancelCalls()).singleElement().satisfies(c -> {
             assertThat(c.paymentKey()).isEqualTo("pk-2");
@@ -221,7 +227,7 @@ class VenueSeatmapRefundTest {
     void 모두_성공하면_항목은_CANCELLED_와_환불액을_유지한다() {
         book("VR-O1", "pk-1", seatAt("A", 1), seatAt("A", 2));
 
-        save("{\"v\":2}", 1, off("A", 1), seat("A", 2));
+        save("{\"v\":2}", List.of(item("VR-O1", 1)), off("A", 1), seat("A", 2));
 
         TicketingOrder after = order("VR-O1");
         assertThat(after.getStatus()).isEqualTo("PARTIALLY_CANCELLED");
@@ -258,7 +264,7 @@ class VenueSeatmapRefundTest {
                 .title("임박").eventType("CONCERT").eventDate(soon).ticketingDate(soon.minusDays(7)).build());
         book("VR-O1", "pk-1", seatAt("A", 1));
 
-        save("{}", 1, off("A", 1), seat("A", 2));
+        save("{}", List.of(item("VR-O1", 1)), off("A", 1), seat("A", 2));
 
         TicketingOrder after = order("VR-O1");
         assertThat(after.getStatus()).isEqualTo("CANCELLED");
@@ -273,11 +279,22 @@ class VenueSeatmapRefundTest {
     void 제거된_좌석도_같은_규칙() {
         book("VR-O1", "pk-1", seatAt("A", 1));
 
-        save("{}", 1, seat("A", 2));
+        save("{}", List.of(item("VR-O1", 1)), seat("A", 2));
 
         assertThat(order("VR-O1").getStatus()).isEqualTo("CANCELLED");
         assertThat(payment("VR-O1").getStatus()).isEqualTo("CANCELLED");
         assertThat(seatRepository.findByVenueSeq(venue.getSeq())).extracting(Seat::getSeatNumber).containsOnly(2);
         assertThat(eventSeatRepository.count()).isZero();
+    }
+
+    @Test
+    void 확인_목록은_순서와_무관하게_집합으로_비교() {
+        book("VR-O1", "pk-1", seatAt("A", 1));
+        book("VR-O2", "pk-2", seatAt("A", 2));
+
+        save("{}", List.of(item("VR-O2", 2), item("VR-O1", 1)), off("A", 1), off("A", 2));
+
+        assertThat(order("VR-O1").getStatus()).isEqualTo("CANCELLED");
+        assertThat(order("VR-O2").getStatus()).isEqualTo("CANCELLED");
     }
 }
