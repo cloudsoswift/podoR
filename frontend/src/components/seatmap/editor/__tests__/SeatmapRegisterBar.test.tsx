@@ -58,23 +58,24 @@ test("문제가 없으면 번호 있는 좌석을 보낸다", async () => {
   expect(await screen.findByText(/저장 완료/)).toBeInTheDocument();
 });
 
-const preview = (cancelSeatCount: number, cancelOrderCount: number) => ({
+const preview = (cancelItemSeqs: number[], cancelOrderCount: number) => ({
   code: "SEATMAP_CANCEL_CONFIRM_REQUIRED",
-  cancelSeatCount,
+  cancelSeatCount: cancelItemSeqs.length,
   cancelOrderCount,
-  events: [{ eventId: "E1", title: "봄 콘서트", eventDate: "2026-11-01T19:00:00", seatCount: cancelSeatCount }],
+  cancelItemSeqs,
+  events: [{ eventId: "E1", title: "봄 콘서트", eventDate: "2026-11-01T19:00:00", seatCount: cancelItemSeqs.length }],
 });
 
-/** 확인 수가 기대값과 같을 때만 저장, 아니면 409 + 미리보기(최신 수). */
-function stubConfirmFlow(counts: number[]) {
+/** 확인 목록이 기대 목록과 같을 때만 저장, 아니면 409 + 미리보기(최신 목록). */
+function stubConfirmFlow(itemSeqsPerCall: number[][]) {
   const bodies: SeatmapPayload[] = [];
   let call = 0;
   server.use(
     http.post(`${BASE_URL}/venues/1/seatmap`, async ({ request }) => {
       const body = (await request.json()) as SeatmapPayload;
       bodies.push(body);
-      const expected = counts[Math.min(call++, counts.length - 1)];
-      if (body.confirmedCancelSeatCount !== expected) {
+      const expected = itemSeqsPerCall[Math.min(call++, itemSeqsPerCall.length - 1)];
+      if (JSON.stringify(body.confirmedCancelItemSeqs) !== JSON.stringify(expected)) {
         return HttpResponse.json(preview(expected, 2), { status: 409 });
       }
       return HttpResponse.json({ venueSeq: 1, layoutSaved: true, seatCount: body.seats.length });
@@ -85,8 +86,8 @@ function stubConfirmFlow(counts: number[]) {
 
 const namedRow = () => ({ ...newRow("r1", 3, { x: 100, y: 100 }), name: "A" });
 
-test("예매가 취소되는 저장은 확인 창을 띄우고, 확인하면 확인 수를 붙여 다시 보낸다", async () => {
-  const bodies = stubConfirmFlow([3]);
+test("예매가 취소되는 저장은 확인 창을 띄우고, 확인하면 미리보기의 예매 항목 ID 목록을 붙여 다시 보낸다", async () => {
+  const bodies = stubConfirmFlow([[11, 12, 13]]);
   const user = userEvent.setup();
   render(<SeatmapRegisterBar problems={[]} venueSeq={1} sections={[section]} rowsBySection={{ s1: [namedRow()] }} />);
   await user.click(screen.getByRole("button", { name: "저장" }));
@@ -96,13 +97,13 @@ test("예매가 취소되는 저장은 확인 창을 띄우고, 확인하면 확
   await user.click(screen.getByRole("button", { name: "예매 취소하고 저장" }));
 
   await waitFor(() => expect(bodies).toHaveLength(2));
-  expect(bodies[0].confirmedCancelSeatCount).toBeUndefined();
-  expect(bodies[1].confirmedCancelSeatCount).toBe(3);
+  expect(bodies[0].confirmedCancelItemSeqs).toBeUndefined();
+  expect(bodies[1].confirmedCancelItemSeqs).toEqual([11, 12, 13]);
   expect(await screen.findByText(/저장 완료/)).toBeInTheDocument();
 });
 
 test("확인 창에서 돌아가면 다시 보내지 않는다", async () => {
-  const bodies = stubConfirmFlow([3]);
+  const bodies = stubConfirmFlow([[11, 12, 13]]);
   const user = userEvent.setup();
   render(<SeatmapRegisterBar problems={[]} venueSeq={1} sections={[section]} rowsBySection={{ s1: [namedRow()] }} />);
   await user.click(screen.getByRole("button", { name: "저장" }));
@@ -112,9 +113,9 @@ test("확인 창에서 돌아가면 다시 보내지 않는다", async () => {
   expect(bodies).toHaveLength(1);
 });
 
-test("확인하는 사이 취소 수가 바뀌면 새 수로 다시 확인받는다", async () => {
-  // 첫 요청 3석 → 확인(3) 시점엔 이미 4석
-  const bodies = stubConfirmFlow([3, 4, 4]);
+test("확인하는 사이 취소 대상이 바뀌면 새 목록으로 다시 확인받는다", async () => {
+  // 첫 요청 3석 → 확인 시점엔 이미 4석
+  const bodies = stubConfirmFlow([[11, 12, 13], [11, 12, 13, 14], [11, 12, 13, 14]]);
   const user = userEvent.setup();
   render(<SeatmapRegisterBar problems={[]} venueSeq={1} sections={[section]} rowsBySection={{ s1: [namedRow()] }} />);
   await user.click(screen.getByRole("button", { name: "저장" }));
@@ -123,7 +124,7 @@ test("확인하는 사이 취소 수가 바뀌면 새 수로 다시 확인받는
   expect(await screen.findByText(/주문 2건\(4석\)/)).toBeInTheDocument();
   await user.click(screen.getByRole("button", { name: "예매 취소하고 저장" }));
   await waitFor(() => expect(bodies).toHaveLength(3));
-  expect(bodies[2].confirmedCancelSeatCount).toBe(4);
+  expect(bodies[2].confirmedCancelItemSeqs).toEqual([11, 12, 13, 14]);
   expect(await screen.findByText(/저장 완료/)).toBeInTheDocument();
 });
 

@@ -74,13 +74,13 @@ export default function SeatmapRegisterBar({
     await submit();
   }
 
-  // confirmedCancelSeatCount: 확인 창에서 관리자가 본 취소 좌석 수. 서버 계산과 다르면 다시 409.
-  async function submit(confirmedCancelSeatCount?: number) {
+  // confirmedCancelItemSeqs: 확인 창에서 관리자가 본 취소 예매 항목 ID 목록. 서버 계산과 다르면 다시 409.
+  async function submit(confirmedCancelItemSeqs?: number[]) {
     setStatus({ kind: "loading" });
     try {
       const result = await registerSeatmap(
         venueSeq,
-        confirmedCancelSeatCount === undefined ? payload : { ...payload, confirmedCancelSeatCount },
+        confirmedCancelItemSeqs === undefined ? payload : { ...payload, confirmedCancelItemSeqs },
       );
       setCancelPreview(null);
       setStatus({
@@ -160,7 +160,7 @@ export default function SeatmapRegisterBar({
         confirmText="예매 취소하고 저장"
         cancelText="돌아가기"
         loading={status.kind === "loading"}
-        onConfirm={() => cancelPreview && submit(cancelPreview.cancelSeatCount)}
+        onConfirm={() => cancelPreview && submit(cancelPreview.cancelItemSeqs)}
         onCancel={() => setCancelPreview(null)}
       />
 
