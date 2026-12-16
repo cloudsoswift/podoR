@@ -35,6 +35,8 @@ import org.mockito.InjectMocks;
 import org.mockito.Mock;
 import org.mockito.Spy;
 import org.mockito.junit.jupiter.MockitoExtension;
+import org.springframework.dao.DataIntegrityViolationException;
+import org.springframework.http.HttpStatus;
 import org.springframework.test.util.ReflectionTestUtils;
 import org.springframework.web.server.ResponseStatusException;
 
@@ -280,6 +282,26 @@ class TicketingOrderServiceTest {
         assertThat(r.amount()).isEqualTo(30000);
         assertThat(r.orderName()).isEqualTo("공연 (2석)");
         verify(eventSeatRepository, never()).updateStatusIfCurrent(anyList(), anyLong(), any(), any(), anyLong());
+    }
+
+    @Test
+    void prepareOrder_회차좌석이_지워져_FK_위반이면_409() {
+        // 좌석맵 저장이 회차 좌석을 잠그고 지우면, 기다리던 예매 항목 INSERT 가 FK 위반으로 실패한다.
+        Event event = mockEvent();
+        List<Long> seats = List.of(1L);
+        stubPrepare(event, seats);
+        EventSeat s1 = mockSeat(1L, event, SeatStatus.AVAILABLE, 10000);
+        when(eventSeatRepository.findAllById(seats)).thenReturn(List.of(s1));
+        when(userRepository.findById(USER)).thenReturn(Optional.of(mock(User.class)));
+        when(ticketingOrderRepository.findPendingByUserAndEvent(USER, 1L)).thenReturn(List.of());
+        when(ticketingOrderRepository.save(any())).thenThrow(new DataIntegrityViolationException("fk"));
+
+        assertThatThrownBy(() -> service.prepareOrder(EVENT_ID, USER, seats))
+                .isInstanceOfSatisfying(ResponseStatusException.class, e -> {
+                    assertThat(e.getStatusCode()).isEqualTo(HttpStatus.CONFLICT);
+                    assertThat(e.getReason()).isEqualTo("좌석 정보가 변경되었습니다. 좌석을 다시 선택해 주세요.");
+                });
+        verify(seatHoldService, never()).extend(anyLong(), any(), anyList(), any());
     }
 
     @Test

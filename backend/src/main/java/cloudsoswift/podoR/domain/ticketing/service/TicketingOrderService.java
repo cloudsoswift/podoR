@@ -28,6 +28,7 @@ import cloudsoswift.podoR.domain.user.entity.User;
 import cloudsoswift.podoR.domain.user.repository.UserRepository;
 import lombok.RequiredArgsConstructor;
 import lombok.extern.slf4j.Slf4j;
+import org.springframework.dao.DataIntegrityViolationException;
 import org.springframework.http.HttpStatus;
 import org.springframework.stereotype.Service;
 import org.springframework.transaction.annotation.Propagation;
@@ -200,8 +201,14 @@ public class TicketingOrderService {
             User user = userRepository.findById(userSeq)
                     .orElseThrow(() -> new ResponseStatusException(HttpStatus.UNAUTHORIZED, "user not found"));
             order = TicketingOrder.pending(event, user, generateOrderNumber(), seats);
-            ticketingOrderRepository.save(order);
-            paymentRepository.save(Payment.ready(order, order.getTotalPrice()));
+            // ID 가 IDENTITY 라 save 시점에 INSERT·FK 검사가 일어난다. 좌석맵 저장이 이 회차 좌석을 잠그고 지우면
+            // 여기서 잠금을 기다렸다가 FK 위반으로 실패한다 — 500 이 아니라 좌석을 다시 고르라는 409 로 응답한다.
+            try {
+                ticketingOrderRepository.save(order);
+                paymentRepository.save(Payment.ready(order, order.getTotalPrice()));
+            } catch (DataIntegrityViolationException e) {
+                throw new ResponseStatusException(HttpStatus.CONFLICT, "좌석 정보가 변경되었습니다. 좌석을 다시 선택해 주세요.");
+            }
         }
 
         seatHoldService.extend(userSeq, seriesId, seatSeqs, paymentProperties.pendingTtl());
