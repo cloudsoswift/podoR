@@ -128,6 +128,43 @@ test("확인하는 사이 취소 대상이 바뀌면 새 목록으로 다시 확
   expect(await screen.findByText(/저장 완료/)).toBeInTheDocument();
 });
 
+const CHANGED_NOTICE = /확인하는 사이 취소될 예매가 바뀌었습니다/;
+
+test("처음 뜬 확인 창에는 목록이 바뀌었다는 안내가 없다", async () => {
+  stubConfirmFlow([[11, 12, 13]]);
+  render(<SeatmapRegisterBar problems={[]} venueSeq={1} sections={[section]} rowsBySection={{ s1: [namedRow()] }} />);
+  await userEvent.setup().click(screen.getByRole("button", { name: "저장" }));
+
+  expect(await screen.findByText(/주문 2건\(3석\)/)).toBeInTheDocument();
+  expect(screen.queryByText(CHANGED_NOTICE)).not.toBeInTheDocument();
+});
+
+test("확인 뒤 다시 뜬 확인 창은 개수가 같아도 목록이 바뀌었다고 알린다", async () => {
+  // 확인하는 사이 13 이 취소되고 14 가 결제됨 — 개수(3석)는 그대로
+  stubConfirmFlow([[11, 12, 13], [11, 12, 14], [11, 12, 14]]);
+  const user = userEvent.setup();
+  render(<SeatmapRegisterBar problems={[]} venueSeq={1} sections={[section]} rowsBySection={{ s1: [namedRow()] }} />);
+  await user.click(screen.getByRole("button", { name: "저장" }));
+  await user.click(await screen.findByRole("button", { name: "예매 취소하고 저장" }));
+
+  expect(await screen.findByText(CHANGED_NOTICE)).toBeInTheDocument();
+  expect(screen.getByText(/주문 2건\(3석\)/)).toBeInTheDocument();
+});
+
+test("확인 창에서 돌아갔다가 다시 저장하면 안내 없이 처음 확인 창을 띄운다", async () => {
+  stubConfirmFlow([[11, 12, 13], [11, 12, 14], [11, 12, 14]]);
+  const user = userEvent.setup();
+  render(<SeatmapRegisterBar problems={[]} venueSeq={1} sections={[section]} rowsBySection={{ s1: [namedRow()] }} />);
+  await user.click(screen.getByRole("button", { name: "저장" }));
+  await user.click(await screen.findByRole("button", { name: "예매 취소하고 저장" }));
+  expect(await screen.findByText(CHANGED_NOTICE)).toBeInTheDocument();
+  await user.click(screen.getByRole("button", { name: "돌아가기" }));
+
+  await user.click(screen.getByRole("button", { name: "저장" }));
+  expect(await screen.findByText(/주문 2건\(3석\)/)).toBeInTheDocument();
+  expect(screen.queryByText(CHANGED_NOTICE)).not.toBeInTheDocument();
+});
+
 test("일괄 취소 환불이 실패하면(ProblemDetail) detail 사유를 보여 준다", async () => {
   server.use(
     http.post(`${BASE_URL}/venues/1/seatmap`, () =>

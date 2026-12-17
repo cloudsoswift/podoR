@@ -43,6 +43,8 @@ export default function SeatmapRegisterBar({
   const [showJson, setShowJson] = useState(false);
   // 저장하면 예매가 취소되는 경우, 서버가 돌려준 미리보기(확인 창).
   const [cancelPreview, setCancelPreview] = useState<SeatmapCancelPreview | null>(null);
+  // 확인하고 보냈는데 다시 409 가 온 경우 — 그사이 취소 대상 예매 항목이 바뀌었다(개수가 같아도 ID 가 다름).
+  const [previewChanged, setPreviewChanged] = useState(false);
 
   const payload = useMemo(
     () => buildSeatmapPayload(sections, rowsBySection),
@@ -82,7 +84,7 @@ export default function SeatmapRegisterBar({
         venueSeq,
         confirmedCancelItemSeqs === undefined ? payload : { ...payload, confirmedCancelItemSeqs },
       );
-      setCancelPreview(null);
+      closePreview();
       setStatus({
         kind: "success",
         message: `저장 완료 — 섹션 ${sections.length}개 · 좌석 ${result.seatCount}석`,
@@ -91,10 +93,12 @@ export default function SeatmapRegisterBar({
       const preview = cancelPreviewOf(err);
       if (preview) {
         setCancelPreview(preview);
+        // 서버는 확인 목록이 자기 계산과 다를 때만 409 를 돌려준다.
+        setPreviewChanged(confirmedCancelItemSeqs !== undefined);
         setStatus({ kind: "idle" });
         return;
       }
-      setCancelPreview(null);
+      closePreview();
       // 좌석맵 컨트롤러 오류는 {message}, 일괄 취소 환불 실패(공통 핸들러)는 ProblemDetail {detail}.
       const ax = err as AxiosError<{ message?: string; detail?: string }>;
       const detail =
@@ -103,6 +107,11 @@ export default function SeatmapRegisterBar({
           : ax.message;
       setStatus({ kind: "error", message: `저장 실패 — ${detail}` });
     }
+  }
+
+  function closePreview() {
+    setCancelPreview(null);
+    setPreviewChanged(false);
   }
 
   function handleCopyJson() {
@@ -156,12 +165,12 @@ export default function SeatmapRegisterBar({
       <ConfirmDialog
         open={cancelPreview !== null}
         title="예매가 취소됩니다"
-        description={cancelPreview ? cancelDescription(cancelPreview) : undefined}
+        description={cancelPreview ? cancelDescription(cancelPreview, previewChanged) : undefined}
         confirmText="예매 취소하고 저장"
         cancelText="돌아가기"
         loading={status.kind === "loading"}
         onConfirm={() => cancelPreview && submit(cancelPreview.cancelItemSeqs)}
-        onCancel={() => setCancelPreview(null)}
+        onCancel={closePreview}
       />
 
       {showJson && (
@@ -190,7 +199,8 @@ export default function SeatmapRegisterBar({
   );
 }
 
-function cancelDescription(p: SeatmapCancelPreview): string {
+function cancelDescription(p: SeatmapCancelPreview, changed: boolean): string {
   const events = p.events.map((e) => `${e.title} (${formatDateTime(e.eventDate)}) ${e.seatCount}석`).join(", ");
-  return `이 저장으로 사라지거나 사용 안 함이 된 좌석의 예매, 주문 ${p.cancelOrderCount}건(${p.cancelSeatCount}석)이 취소됩니다. 대상 회차: ${events}`;
+  const notice = changed ? "확인하는 사이 취소될 예매가 바뀌었습니다. 바뀐 내용을 다시 확인해 주세요. " : "";
+  return `${notice}이 저장으로 사라지거나 사용 안 함이 된 좌석의 예매, 주문 ${p.cancelOrderCount}건(${p.cancelSeatCount}석)이 취소됩니다. 대상 회차: ${events}`;
 }
