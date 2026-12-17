@@ -74,6 +74,8 @@ public class TicketingOrderService {
 
     private static final int DEFAULT_MAX_SEATS_PER_PERSON = 4;
     private static final int MAX_ORDER_NAME_LENGTH = 100;
+    /** PostgreSQL FK 위반 SQLState. */
+    private static final String FOREIGN_KEY_VIOLATION = "23503";
     private static final List<String> VISIBLE_STATUSES = List.of(
             TicketingOrder.STATUS_PAID, TicketingOrder.STATUS_PARTIALLY_CANCELLED, TicketingOrder.STATUS_CANCELLED);
 
@@ -203,10 +205,14 @@ public class TicketingOrderService {
             order = TicketingOrder.pending(event, user, generateOrderNumber(), seats);
             // ID 가 IDENTITY 라 save 시점에 INSERT·FK 검사가 일어난다. 좌석맵 저장이 이 회차 좌석을 잠그고 지우면
             // 여기서 잠금을 기다렸다가 FK 위반으로 실패한다 — 500 이 아니라 좌석을 다시 고르라는 409 로 응답한다.
+            // FK 위반(23503)만 바꾼다. 주문번호 중복 같은 다른 무결성 오류는 원인이 가려지지 않게 그대로 던진다.
             try {
                 ticketingOrderRepository.save(order);
                 paymentRepository.save(Payment.ready(order, order.getTotalPrice()));
             } catch (DataIntegrityViolationException e) {
+                if (!FOREIGN_KEY_VIOLATION.equals(sqlState(e))) throw e;
+                log.warn("좌석맵 변경으로 회차 좌석이 지워져 주문 생성 실패 eventId={} userSeq={} seatSeqs={}",
+                        eventId, userSeq, seatSeqs, e);
                 throw new ResponseStatusException(HttpStatus.CONFLICT, "좌석 정보가 변경되었습니다. 좌석을 다시 선택해 주세요.");
             }
         }
@@ -214,6 +220,14 @@ public class TicketingOrderService {
         seatHoldService.extend(userSeq, seriesId, seatSeqs, paymentProperties.pendingTtl());
         return new PreparedOrderResponse(order.getOrderNumber(), order.getTotalPrice(),
                 orderName(event, seatSeqs.size()));
+    }
+
+    /** Hibernate·Spring 이 감싼 원인 사슬에서 SQLException 의 SQLState 를 찾는다. */
+    private static String sqlState(Throwable e) {
+        for (Throwable t = e; t != null; t = t.getCause()) {
+            if (t instanceof java.sql.SQLException sql) return sql.getSQLState();
+        }
+        return null;
     }
 
     private void closeReplaced(TicketingOrder old, String code, String message) {

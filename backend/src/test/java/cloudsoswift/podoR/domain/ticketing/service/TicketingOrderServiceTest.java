@@ -294,7 +294,7 @@ class TicketingOrderServiceTest {
         when(eventSeatRepository.findAllById(seats)).thenReturn(List.of(s1));
         when(userRepository.findById(USER)).thenReturn(Optional.of(mock(User.class)));
         when(ticketingOrderRepository.findPendingByUserAndEvent(USER, 1L)).thenReturn(List.of());
-        when(ticketingOrderRepository.save(any())).thenThrow(new DataIntegrityViolationException("fk"));
+        when(ticketingOrderRepository.save(any())).thenThrow(integrityViolation("23503"));
 
         assertThatThrownBy(() -> service.prepareOrder(EVENT_ID, USER, seats))
                 .isInstanceOfSatisfying(ResponseStatusException.class, e -> {
@@ -302,6 +302,28 @@ class TicketingOrderServiceTest {
                     assertThat(e.getReason()).isEqualTo("좌석 정보가 변경되었습니다. 좌석을 다시 선택해 주세요.");
                 });
         verify(seatHoldService, never()).extend(anyLong(), any(), anyList(), any());
+    }
+
+    @Test
+    void prepareOrder_FK_위반이_아닌_무결성_오류는_409로_바꾸지_않는다() {
+        // 주문번호 중복(23505) 같은 다른 무결성 오류까지 "좌석 변경"으로 덮으면 원인을 놓친다.
+        Event event = mockEvent();
+        List<Long> seats = List.of(1L);
+        stubPrepare(event, seats);
+        EventSeat s1 = mockSeat(1L, event, SeatStatus.AVAILABLE, 10000);
+        when(eventSeatRepository.findAllById(seats)).thenReturn(List.of(s1));
+        when(userRepository.findById(USER)).thenReturn(Optional.of(mock(User.class)));
+        when(ticketingOrderRepository.findPendingByUserAndEvent(USER, 1L)).thenReturn(List.of());
+        DataIntegrityViolationException unique = integrityViolation("23505");
+        when(ticketingOrderRepository.save(any())).thenThrow(unique);
+
+        assertThatThrownBy(() -> service.prepareOrder(EVENT_ID, USER, seats)).isSameAs(unique);
+    }
+
+    /** Hibernate 처럼 SQLException 을 원인으로 감싼 무결성 오류. */
+    private static DataIntegrityViolationException integrityViolation(String sqlState) {
+        return new DataIntegrityViolationException("integrity",
+                new RuntimeException("wrapper", new java.sql.SQLException("violation", sqlState)));
     }
 
     @Test
