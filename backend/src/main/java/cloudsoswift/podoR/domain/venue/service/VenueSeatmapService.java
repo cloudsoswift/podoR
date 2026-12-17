@@ -276,18 +276,19 @@ public class VenueSeatmapService {
             if (!failures.isEmpty()) {
                 throw new RefundFailedException(failures);
             }
-            // 이 영속성 컨텍스트의 주문·항목은 안쪽 트랜잭션 커밋 전 상태(PAID)다. 그대로 연결을 끊고 flush 하면
-            // 모든 컬럼을 덮어써 취소가 되돌아가므로, 커밋된 상태를 다시 읽는다.
+            // 이 영속성 컨텍스트의 주문·항목·결제는 안쪽 트랜잭션 커밋 전 상태(PAID)다. 이후 실수로 수정돼
+            // flush 되면 취소가 되돌아가므로, 커밋된 상태를 다시 읽어 stale 상태를 남기지 않는다.
             // (READ COMMITTED 격리 수준 — Postgres 기본값 — 에 기대어 안쪽 커밋이 바깥 트랜잭션에 보인다.)
             byOrder.keySet().forEach(entityManager::refresh);
             toCancel.forEach(entityManager::refresh);
-            // 결제도 함께 읽어 둔 것이라(fetch join) 같은 이유로 다시 읽는다 — 지금은 건드리지 않지만 stale 상태를 남기지 않는다.
             byOrder.keySet().stream().map(TicketingOrder::getPayment).filter(Objects::nonNull)
                     .forEach(entityManager::refresh);
-            items.forEach(TicketingItem::detachEventSeat);
-            // 연결 끊기를 먼저 DB 에 내보내야 회차 좌석 벌크 삭제가 FK 에 걸리지 않는다.
-            ticketingItemRepository.flush();
-            eventSeatRepository.deleteAllByIdInBatch(eventSeats.stream().map(EventSeat::getSeq).toList());
+            // 연결 끊기는 FK 컬럼만 바꾸는 벌크 UPDATE 로 한다. 엔티티로 끊으면 다시 읽지 않은 항목(결제 대기 등)의
+            // 모든 컬럼을 읽은 시점 값으로 덮어써, 그사이 방치 만료가 바꾼 EXPIRED 를 PENDING 으로 되돌린다.
+            // 회차 좌석 벌크 삭제보다 먼저 실행돼야 FK 에 걸리지 않는다.
+            List<Long> eventSeatSeqs = eventSeats.stream().map(EventSeat::getSeq).toList();
+            ticketingItemRepository.detachEventSeats(eventSeatSeqs);
+            eventSeatRepository.deleteAllByIdInBatch(eventSeatSeqs);
             eventSeats.stream().map(es -> es.getEvent().getEventId()).distinct()
                     .forEach(seatViewSnapshotCache::evict);
         }

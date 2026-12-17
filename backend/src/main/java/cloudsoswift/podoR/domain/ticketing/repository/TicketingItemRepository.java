@@ -35,6 +35,13 @@ public interface TicketingItemRepository extends JpaRepository<TicketingItem, Lo
            "WHERE ti.eventSeat.seq IN :eventSeatSeqs")
     List<TicketingItem> findAllByEventSeatSeqIn(@Param("eventSeatSeqs") Collection<Long> eventSeatSeqs);
 
+    // 좌석맵 저장 시 회차 좌석 연결 끊기. FK 컬럼만 바꾼다 — 엔티티로 끊고 flush 하면 모든 컬럼을 읽은 시점 값으로
+    // 덮어써, 그사이 다른 트랜잭션(방치 만료 등)이 바꾼 상태가 되돌아간다.
+    // 영속성 컨텍스트는 비우지 않는다(이후 좌석 엔티티 변경이 남아 있다). 메모리의 항목은 이후 수정하지 않는다.
+    @Modifying(flushAutomatically = true)
+    @Query("UPDATE TicketingItem ti SET ti.eventSeat = null WHERE ti.eventSeat.seq IN :eventSeatSeqs")
+    int detachEventSeats(@Param("eventSeatSeqs") Collection<Long> eventSeatSeqs);
+
     // 방치 만료: 주문이 orderStatus 인(그 사이 확정되지 않은) 항목만 from → to.
     @Modifying(flushAutomatically = true, clearAutomatically = true)
     @Query("UPDATE TicketingItem ti SET ti.status = :to WHERE ti.status = :from AND ti.ticketingOrder.seq IN " +
