@@ -47,7 +47,7 @@ class VenueSeatmapControllerTest {
 
     @Test
     void 취소_확인이_필요하면_409_와_미리보기() throws Exception {
-        SeatmapCancelPreview preview = new SeatmapCancelPreview(3, 2, List.of(
+        SeatmapCancelPreview preview = new SeatmapCancelPreview(3, 2, List.of(11L, 12L, 13L), List.of(
                 new SeatmapCancelPreview.EventItem("E1", "공연", LocalDateTime.of(2026, 11, 1, 19, 0), 3)));
         when(service.register(eq(1L), any())).thenThrow(new SeatmapCancelConfirmRequiredException(preview));
 
@@ -58,6 +58,8 @@ class VenueSeatmapControllerTest {
                 .andExpect(jsonPath("$.code").value("SEATMAP_CANCEL_CONFIRM_REQUIRED"))
                 .andExpect(jsonPath("$.cancelSeatCount").value(3))
                 .andExpect(jsonPath("$.cancelOrderCount").value(2))
+                .andExpect(jsonPath("$.cancelItemSeqs[0]").value(11))
+                .andExpect(jsonPath("$.cancelItemSeqs[2]").value(13))
                 .andExpect(jsonPath("$.events[0].eventId").value("E1"))
                 .andExpect(jsonPath("$.events[0].seatCount").value(3));
     }

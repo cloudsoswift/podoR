@@ -117,7 +117,7 @@ public class VenueSeatmapService {
         List<Seat> retired = new ArrayList<>(removed);
         retired.addAll(turnedOff);
         EventSeatCleanup cleanup = planCleanup(retired);
-        cleanup.requireConfirmation(request.getConfirmedCancelSeatCount());
+        cleanup.requireConfirmation(request.getConfirmedCancelItemSeqs());
 
         // 3) 레이아웃 upsert
         boolean layoutSaved = false;
@@ -200,8 +200,11 @@ public class VenueSeatmapService {
 
     private EventSeatCleanup planCleanup(List<Seat> retired) {
         if (retired.isEmpty()) return new EventSeatCleanup(List.of(), List.of());
-        List<EventSeat> eventSeats = eventSeatRepository.findAllBySeatSeqIn(
-                retired.stream().map(Seat::getSeq).toList());
+        List<Long> seatSeqs = retired.stream().map(Seat::getSeq).toList();
+        // 회차 좌석을 먼저 잠근 뒤 예매 항목을 읽는다. 잠금 뒤 읽기는(READ COMMITTED) 그 사이 커밋된 항목까지 보고,
+        // 이후 이 회차 좌석을 참조하는 새 예매 항목 INSERT 는 저장이 끝날 때까지 기다린다(끝나면 FK 위반으로 실패).
+        eventSeatRepository.lockBySeatSeqs(seatSeqs);
+        List<EventSeat> eventSeats = eventSeatRepository.findAllBySeatSeqIn(seatSeqs);
         List<TicketingItem> items = eventSeats.isEmpty() ? List.of()
                 : ticketingItemRepository.findAllByEventSeatSeqIn(eventSeats.stream().map(EventSeat::getSeq).toList());
         return new EventSeatCleanup(eventSeats, items);
@@ -229,9 +232,11 @@ public class VenueSeatmapService {
                     .toList();
         }
 
-        /** 취소할 좌석이 있는데 관리자가 확인한 수와 다르면 409. */
-        void requireConfirmation(Integer confirmed) {
-            if (toCancel.isEmpty() || Integer.valueOf(toCancel.size()).equals(confirmed)) return;
+        /** 취소할 예매가 있는데 관리자가 확인한 항목 ID 집합과 다르면 409(새 미리보기). 순서·중복은 보지 않는다. */
+        void requireConfirmation(List<Long> confirmed) {
+            if (toCancel.isEmpty()) return;
+            List<Long> cancelItemSeqs = toCancel.stream().map(TicketingItem::getSeq).sorted().toList();
+            if (confirmed != null && new HashSet<>(confirmed).equals(new HashSet<>(cancelItemSeqs))) return;
             Map<Event, List<TicketingItem>> byEvent = new LinkedHashMap<>();
             for (TicketingItem i : toCancel) {
                 byEvent.computeIfAbsent(i.getTicketingOrder().getEvent(), k -> new ArrayList<>()).add(i);
@@ -241,7 +246,7 @@ public class VenueSeatmapService {
                     e.getEventId(), e.getTitle(), e.getEventDate(), list.size())));
             long orders = toCancel.stream().map(TicketingItem::getTicketingOrder).distinct().count();
             throw new SeatmapCancelConfirmRequiredException(
-                    new SeatmapCancelPreview(toCancel.size(), (int) orders, events));
+                    new SeatmapCancelPreview(toCancel.size(), (int) orders, cancelItemSeqs, events));
         }
 
         void apply() {
@@ -271,18 +276,19 @@ public class VenueSeatmapService {
             if (!failures.isEmpty()) {
                 throw new RefundFailedException(failures);
             }
-            // 이 영속성 컨텍스트의 주문·항목은 안쪽 트랜잭션 커밋 전 상태(PAID)다. 그대로 연결을 끊고 flush 하면
-            // 모든 컬럼을 덮어써 취소가 되돌아가므로, 커밋된 상태를 다시 읽는다.
+            // 이 영속성 컨텍스트의 주문·항목·결제는 안쪽 트랜잭션 커밋 전 상태(PAID)다. 이후 실수로 수정돼
+            // flush 되면 취소가 되돌아가므로, 커밋된 상태를 다시 읽어 stale 상태를 남기지 않는다.
             // (READ COMMITTED 격리 수준 — Postgres 기본값 — 에 기대어 안쪽 커밋이 바깥 트랜잭션에 보인다.)
             byOrder.keySet().forEach(entityManager::refresh);
             toCancel.forEach(entityManager::refresh);
-            // 결제도 함께 읽어 둔 것이라(fetch join) 같은 이유로 다시 읽는다 — 지금은 건드리지 않지만 stale 상태를 남기지 않는다.
             byOrder.keySet().stream().map(TicketingOrder::getPayment).filter(Objects::nonNull)
                     .forEach(entityManager::refresh);
-            items.forEach(TicketingItem::detachEventSeat);
-            // 연결 끊기를 먼저 DB 에 내보내야 회차 좌석 벌크 삭제가 FK 에 걸리지 않는다.
-            ticketingItemRepository.flush();
-            eventSeatRepository.deleteAllByIdInBatch(eventSeats.stream().map(EventSeat::getSeq).toList());
+            // 연결 끊기는 FK 컬럼만 바꾸는 벌크 UPDATE 로 한다. 엔티티로 끊으면 다시 읽지 않은 항목(결제 대기 등)의
+            // 모든 컬럼을 읽은 시점 값으로 덮어써, 그사이 방치 만료가 바꾼 EXPIRED 를 PENDING 으로 되돌린다.
+            // 회차 좌석 벌크 삭제보다 먼저 실행돼야 FK 에 걸리지 않는다.
+            List<Long> eventSeatSeqs = eventSeats.stream().map(EventSeat::getSeq).toList();
+            ticketingItemRepository.detachEventSeats(eventSeatSeqs);
+            eventSeatRepository.deleteAllByIdInBatch(eventSeatSeqs);
             eventSeats.stream().map(es -> es.getEvent().getEventId()).distinct()
                     .forEach(seatViewSnapshotCache::evict);
         }

@@ -19,8 +19,9 @@ export interface SeatmapPayload {
   layoutJson: string;
   // 번호가 있는 좌석 목록(줄에서 계산) — Seat 테이블 평면 투영.
   seats: SeatmapSeatItem[];
-  // 이 저장으로 취소될 예매 좌석 수를 관리자가 확인한 값(409 미리보기를 본 뒤 재전송할 때만).
-  confirmedCancelSeatCount?: number;
+  // 이 저장으로 취소될 예매 항목 ID 목록을 관리자가 확인한 값(409 미리보기의 cancelItemSeqs, 재전송할 때만).
+  // 서버 계산과 같은 집합이어야 저장된다 — 확인하는 사이 다른 예매로 바뀌면 다시 409.
+  confirmedCancelItemSeqs?: number[];
 }
 
 // 저장으로 예매가 취소될 때 서버가 409 로 돌려주는 미리보기.
@@ -29,6 +30,8 @@ export interface SeatmapCancelPreview {
   code: typeof CANCEL_CONFIRM_CODE;
   cancelSeatCount: number;
   cancelOrderCount: number;
+  // 취소될 예매 항목 ID. 확인할 때 그대로 돌려보낸다.
+  cancelItemSeqs: number[];
   events: { eventId: string; title: string; eventDate: string; seatCount: number }[];
 }
 

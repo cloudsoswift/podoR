@@ -49,7 +49,8 @@ test("저장: 줄 이름의 앞뒤 공백은 빼고 보낸다", () => {
 });
 
 test("409 미리보기는 code 가 맞을 때만 꺼낸다", () => {
-  const preview = { code: "SEATMAP_CANCEL_CONFIRM_REQUIRED", cancelSeatCount: 3, cancelOrderCount: 2, events: [] };
+  const preview = { code: "SEATMAP_CANCEL_CONFIRM_REQUIRED", cancelSeatCount: 3, cancelOrderCount: 2,
+    cancelItemSeqs: [11, 12, 13], events: [] };
   const err = (status: number, data: unknown) => ({ isAxiosError: true, response: { status, data } });
   expect(cancelPreviewOf(err(409, preview))).toEqual(preview);
   expect(cancelPreviewOf(err(409, { detail: "x" }))).toBeNull();

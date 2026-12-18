@@ -12,6 +12,7 @@ import cloudsoswift.podoR.domain.queue.WaitingQueueService;
 import cloudsoswift.podoR.domain.seat.entity.Seat;
 import cloudsoswift.podoR.domain.seat.repository.SeatRepository;
 import cloudsoswift.podoR.domain.seatview.cache.SeatViewSnapshotCache;
+import cloudsoswift.podoR.domain.ticketing.cancel.CancellationService;
 import cloudsoswift.podoR.domain.ticketing.cancel.FailedRefund;
 import cloudsoswift.podoR.domain.ticketing.cancel.RefundFailedException;
 import cloudsoswift.podoR.domain.ticketing.entity.CancelReason;
@@ -37,6 +38,10 @@ import org.junit.jupiter.api.Test;
 import org.springframework.beans.factory.annotation.Autowired;
 import org.springframework.boot.test.context.SpringBootTest;
 import org.springframework.test.context.bean.override.mockito.MockitoBean;
+import org.springframework.test.context.bean.override.mockito.MockitoSpyBean;
+import org.springframework.transaction.PlatformTransactionManager;
+import org.springframework.transaction.TransactionDefinition;
+import org.springframework.transaction.support.TransactionTemplate;
 import org.springframework.test.util.ReflectionTestUtils;
 
 import java.time.LocalDateTime;
@@ -44,6 +49,10 @@ import java.util.List;
 
 import static org.assertj.core.api.Assertions.assertThat;
 import static org.assertj.core.api.Assertions.assertThatThrownBy;
+import static org.mockito.ArgumentMatchers.any;
+import static org.mockito.ArgumentMatchers.anyList;
+import static org.mockito.ArgumentMatchers.anyLong;
+import static org.mockito.Mockito.doAnswer;
 import static org.mockito.Mockito.verify;
 
 /**
@@ -67,6 +76,8 @@ class VenueSeatmapRefundTest {
     @Autowired TicketingOrderRepository orderRepository;
     @Autowired TicketingItemRepository itemRepository;
     @Autowired PaymentRepository paymentRepository;
+    @Autowired PlatformTransactionManager transactionManager;
+    @MockitoSpyBean CancellationService cancellationService;
 
     // PaymentConfirmServiceTest 와 같은 목 구성(컨텍스트 캐시 공유)
     @MockitoBean SeatHoldService seatHoldService;
@@ -121,7 +132,7 @@ class VenueSeatmapRefundTest {
         return new SeatItem("A구역", "k1", row, number, false);
     }
 
-    void save(String layoutJson, Integer confirmed, SeatItem... seats) {
+    void save(String layoutJson, List<Long> confirmed, SeatItem... seats) {
         service.register(venue.getSeq(), new VenueSeatmapRequest(layoutJson, List.of(seats), confirmed));
     }
 
@@ -144,6 +155,12 @@ class VenueSeatmapRefundTest {
         paymentRepository.save(payment);
     }
 
+    /** 주문 orderNo 에서 좌석 번호 seatNumber 의 예매 항목 seq. */
+    Long item(String orderNo, int seatNumber) {
+        return order(orderNo).getItems().stream()
+                .filter(i -> i.getSeatNumber() == seatNumber).findFirst().orElseThrow().getSeq();
+    }
+
     TicketingOrder order(String orderNo) {
         return orderRepository.findDetailByOrderNumber(orderNo).orElseThrow();
     }
@@ -162,7 +179,7 @@ class VenueSeatmapRefundTest {
         book("VR-O2", "pk-2", seatAt("A", 2));
         gateway.failCancelFor("pk-2", "PROVIDER_ERROR", "일시적인 오류입니다.");
 
-        assertThatThrownBy(() -> save("{\"v\":2}", 2, off("A", 1), off("A", 2)))
+        assertThatThrownBy(() -> save("{\"v\":2}", List.of(item("VR-O1", 1), item("VR-O2", 2)), off("A", 1), off("A", 2)))
                 .isInstanceOfSatisfying(RefundFailedException.class, e -> {
                     assertThat(e.getFailures()).containsExactly(
                             FailedRefund.pg("VR-O2", "VR-EVT", "PROVIDER_ERROR", "일시적인 오류입니다."));
@@ -195,12 +212,12 @@ class VenueSeatmapRefundTest {
         book("VR-O1", "pk-1", seatAt("A", 1));
         book("VR-O2", "pk-2", seatAt("A", 2));
         gateway.failCancelFor("pk-2", "PROVIDER_ERROR", "일시적인 오류입니다.");
-        assertThatThrownBy(() -> save("{\"v\":2}", 2, off("A", 1), off("A", 2)))
+        assertThatThrownBy(() -> save("{\"v\":2}", List.of(item("VR-O1", 1), item("VR-O2", 2)), off("A", 1), off("A", 2)))
                 .isInstanceOf(RefundFailedException.class);
         gateway.reset();
 
-        // 성공한 주문은 더 이상 활성 항목이 아니라 확인 수가 1로 줄어든다
-        save("{\"v\":2}", 1, off("A", 1), off("A", 2));
+        // 성공한 주문은 더 이상 활성 항목이 아니라 확인 목록에서 빠진다
+        save("{\"v\":2}", List.of(item("VR-O2", 2)), off("A", 1), off("A", 2));
 
         assertThat(gateway.cancelCalls()).singleElement().satisfies(c -> {
             assertThat(c.paymentKey()).isEqualTo("pk-2");
@@ -221,7 +238,7 @@ class VenueSeatmapRefundTest {
     void 모두_성공하면_항목은_CANCELLED_와_환불액을_유지한다() {
         book("VR-O1", "pk-1", seatAt("A", 1), seatAt("A", 2));
 
-        save("{\"v\":2}", 1, off("A", 1), seat("A", 2));
+        save("{\"v\":2}", List.of(item("VR-O1", 1)), off("A", 1), seat("A", 2));
 
         TicketingOrder after = order("VR-O1");
         assertThat(after.getStatus()).isEqualTo("PARTIALLY_CANCELLED");
@@ -258,7 +275,7 @@ class VenueSeatmapRefundTest {
                 .title("임박").eventType("CONCERT").eventDate(soon).ticketingDate(soon.minusDays(7)).build());
         book("VR-O1", "pk-1", seatAt("A", 1));
 
-        save("{}", 1, off("A", 1), seat("A", 2));
+        save("{}", List.of(item("VR-O1", 1)), off("A", 1), seat("A", 2));
 
         TicketingOrder after = order("VR-O1");
         assertThat(after.getStatus()).isEqualTo("CANCELLED");
@@ -273,11 +290,54 @@ class VenueSeatmapRefundTest {
     void 제거된_좌석도_같은_규칙() {
         book("VR-O1", "pk-1", seatAt("A", 1));
 
-        save("{}", 1, seat("A", 2));
+        save("{}", List.of(item("VR-O1", 1)), seat("A", 2));
 
         assertThat(order("VR-O1").getStatus()).isEqualTo("CANCELLED");
         assertThat(payment("VR-O1").getStatus()).isEqualTo("CANCELLED");
         assertThat(seatRepository.findByVenueSeq(venue.getSeq())).extracting(Seat::getSeatNumber).containsOnly(2);
+        assertThat(eventSeatRepository.count()).isZero();
+    }
+
+    @Test
+    void 확인_목록은_순서와_무관하게_집합으로_비교() {
+        book("VR-O1", "pk-1", seatAt("A", 1));
+        book("VR-O2", "pk-2", seatAt("A", 2));
+
+        save("{}", List.of(item("VR-O2", 2), item("VR-O1", 1)), off("A", 1), off("A", 2));
+
+        assertThat(order("VR-O1").getStatus()).isEqualTo("CANCELLED");
+        assertThat(order("VR-O2").getStatus()).isEqualTo("CANCELLED");
+    }
+
+    @Test
+    void 저장_중_만료된_결제대기_항목을_연결끊기가_PENDING으로_되돌리지_않는다() {
+        // A1: 결제 완료(취소 대상), A2: 결제 대기(연결만 끊는 대상)
+        book("VR-O1", "pk-1", seatAt("A", 1));
+        TicketingOrder pending = EntityFixtures.order(event, user, "VR-P1", "PENDING");
+        EventSeat es = eventSeatRepository.save(EntityFixtures.eventSeat(vip(), seatAt("A", 2), SeatStatus.AVAILABLE, 0L));
+        ReflectionTestUtils.setField(EntityFixtures.item(pending, es), "status", TicketingItem.STATUS_PENDING);
+        orderRepository.save(pending);
+        Long pendingSeq = pending.getSeq();
+
+        // 저장이 예매를 읽은 뒤(환불 처리 중) 만료 스케줄러가 결제 대기 주문을 만료시키고 커밋한다.
+        TransactionTemplate newTx = new TransactionTemplate(transactionManager);
+        newTx.setPropagationBehavior(TransactionDefinition.PROPAGATION_REQUIRES_NEW);
+        doAnswer(inv -> {
+            newTx.executeWithoutResult(s -> {
+                orderRepository.updateStatus(List.of(pendingSeq), TicketingOrder.STATUS_PENDING, TicketingOrder.STATUS_EXPIRED);
+                itemRepository.updateStatusByOrderSeqs(List.of(pendingSeq), TicketingOrder.STATUS_EXPIRED,
+                        TicketingItem.STATUS_PENDING, TicketingItem.STATUS_EXPIRED);
+            });
+            return inv.callRealMethod();
+        }).when(cancellationService).cancelInNewTransaction(anyLong(), anyList(), any(), any());
+
+        save("{\"v\":2}", List.of(item("VR-O1", 1)), off("A", 1), off("A", 2));
+
+        assertThat(order("VR-P1").getStatus()).isEqualTo(TicketingOrder.STATUS_EXPIRED);
+        assertThat(order("VR-P1").getItems()).singleElement().satisfies(i -> {
+            assertThat(i.getStatus()).isEqualTo(TicketingItem.STATUS_EXPIRED);
+            assertThat(i.getEventSeat()).isNull();
+        });
         assertThat(eventSeatRepository.count()).isZero();
     }
 }
