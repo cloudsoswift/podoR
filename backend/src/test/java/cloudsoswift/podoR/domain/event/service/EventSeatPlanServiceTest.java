@@ -204,6 +204,21 @@ class EventSeatPlanServiceTest {
     }
 
     @Test
+    void 샵숫자_이름의_등급이_있어도_다른_등급의_이름을_바꾸거나_지울_수_있다() {
+        save(List.of(g("VIP", 1000), g("R", 2000)), s("A", 1, "VIP"), s("A", 2, "R"));
+        Long vip = seqOf("VIP");
+        Long r = seqOf("R");
+        String sharp = "#" + vip; // 다른 등급의 seq 와 같은 모양의 이름
+        save(List.of(g(vip, "VIP", 1000, "#e11d48"), g(r, sharp, 2000, "#e11d48")), s("A", 1, "VIP"), s("A", 2, sharp));
+
+        save(List.of(g(vip, "VVIP", 1000, "#e11d48"), g(r, sharp, 2000, "#e11d48")), s("A", 1, "VVIP"), s("A", 2, sharp));
+        assertThat(gradesByName()).containsOnlyKeys("VVIP", sharp);
+
+        save(List.of(g(r, sharp, 2000, "#e11d48")), s("A", 2, sharp));
+        assertThat(gradesByName()).containsOnlyKeys(sharp);
+    }
+
+    @Test
     void 등급을_지우면_그_좌석은_미판매가_되고_등급도_사라진다() {
         save(List.of(g("VIP", 150000), g("R", 110000)), s("A", 1, "VIP"), s("A", 2, "VIP"), s("A", 3, "R"));
         Long r = seqOf("R");

@@ -1,5 +1,5 @@
 import {
-  dropGrade, paint, restoreAssignments, sectionValue, seatKeyOf, toDrafts, toPayload, type GradeDraft,
+  countUnnamedGradeSeats, dropGrade, paint, restoreAssignments, sectionValue, seatKeyOf, toDrafts, toPayload, type GradeDraft,
 } from "../planSeats";
 
 const grades = [
@@ -70,4 +70,14 @@ test("섹션·줄 이름에 | 가 없다고 가정하지 않아도 seatKey 는 �
   const key = seatKeyOf("1층|A", "가", 7);
   const payload = toPayload(toDrafts(grades), new Map([[key, "g2"]]));
   expect(payload.seats).toEqual([{ section: "1층|A", rowNumber: "가", seatNumber: 7, grade: "R" }]);
+});
+
+test("countUnnamedGradeSeats 는 이름이 비었거나 공백뿐인 등급에 칠한 좌석만 센다", () => {
+  const drafts: GradeDraft[] = [
+    ...toDrafts(grades),
+    { key: "n1", seq: null, name: "", price: 0, color: "#000000" },
+    { key: "n2", seq: null, name: "  ", price: 0, color: "#000000" },
+  ];
+  expect(countUnnamedGradeSeats(drafts, new Map([[A1, "g1"], [A2, "n1"], [A3, "n2"]]))).toBe(2);
+  expect(countUnnamedGradeSeats(drafts, new Map([[A1, "g1"]]))).toBe(0);
 });

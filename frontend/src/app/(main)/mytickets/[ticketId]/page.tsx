@@ -65,10 +65,17 @@ export default function MyTicketDetailPage({
     setCancelling(true);
     try {
       await cancelOrderItems(ticket.eventId, ticket.orderNumber, [...selected]);
-      setConfirmOpen(false);
-      await load();
     } catch (e) {
       alert(cancelErrorMessage(e, "좌석 취소에 실패했습니다."));
+      setCancelling(false);
+      return;
+    }
+    setConfirmOpen(false);
+    try {
+      await load();
+    } catch {
+      // 취소는 끝났다. 옛 내역을 남기면 취소된 좌석을 다시 고를 수 있으므로 화면을 안내로 바꾼다.
+      setError("좌석은 취소되었지만 예매 정보를 다시 불러오지 못했습니다. 새로고침해 주세요.");
     } finally {
       setCancelling(false);
     }

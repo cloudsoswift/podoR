@@ -63,7 +63,23 @@ const preview = (cancelItemSeqs: number[], cancelOrderCount: number) => ({
   cancelSeatCount: cancelItemSeqs.length,
   cancelOrderCount,
   cancelItemSeqs,
-  events: [{ eventId: "E1", title: "봄 콘서트", eventDate: "2026-11-01T19:00:00", seatCount: cancelItemSeqs.length }],
+  events: [
+    {
+      eventId: "E1",
+      title: "봄 콘서트",
+      eventDate: "2026-11-01T19:00:00",
+      seatCount: cancelItemSeqs.length,
+      orders: [
+        {
+          orderNumber: "O1",
+          nickname: "포도",
+          seats: cancelItemSeqs.map((itemSeq, i) => ({
+            itemSeq, section: "A구역", rowNumber: "B", seatNumber: i + 1, grade: "VIP", price: 10000,
+          })),
+        },
+      ],
+    },
+  ],
 });
 
 /** 확인 목록이 기대 목록과 같을 때만 저장, 아니면 409 + 미리보기(최신 목록). */
@@ -145,10 +161,12 @@ test("확인 뒤 다시 뜬 확인 창은 개수가 같아도 목록이 바뀌�
   const user = userEvent.setup();
   render(<SeatmapRegisterBar problems={[]} venueSeq={1} sections={[section]} rowsBySection={{ s1: [namedRow()] }} />);
   await user.click(screen.getByRole("button", { name: "저장" }));
-  await user.click(await screen.findByRole("button", { name: "예매 취소하고 저장" }));
+  const before = await screen.findByRole("region", { name: "취소될 예매 목록" });
+  await user.click(screen.getByRole("button", { name: "예매 취소하고 저장" }));
 
   expect(await screen.findByText(CHANGED_NOTICE)).toBeInTheDocument();
   expect(screen.getByText(/주문 2건\(3석\)/)).toBeInTheDocument();
+  expect(before).not.toBeInTheDocument(); // 목록을 새로 그려 스크롤·펼침 상태가 처음으로 돌아간다
 });
 
 test("확인 창에서 돌아갔다가 다시 저장하면 안내 없이 처음 확인 창을 띄운다", async () => {

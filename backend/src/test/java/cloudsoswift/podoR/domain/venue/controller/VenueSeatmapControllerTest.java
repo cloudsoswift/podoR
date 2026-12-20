@@ -48,7 +48,9 @@ class VenueSeatmapControllerTest {
     @Test
     void 취소_확인이_필요하면_409_와_미리보기() throws Exception {
         SeatmapCancelPreview preview = new SeatmapCancelPreview(3, 2, List.of(11L, 12L, 13L), List.of(
-                new SeatmapCancelPreview.EventItem("E1", "공연", LocalDateTime.of(2026, 11, 1, 19, 0), 3)));
+                new SeatmapCancelPreview.EventItem("E1", "공연", LocalDateTime.of(2026, 11, 1, 19, 0), 3, List.of(
+                        new SeatmapCancelPreview.OrderItem("O1", "포도", List.of(
+                                new SeatmapCancelPreview.SeatItem(11L, "A구역", "B", 2, "VIP", 10000)))))));
         when(service.register(eq(1L), any())).thenThrow(new SeatmapCancelConfirmRequiredException(preview));
 
         mvc.perform(post("/venues/1/seatmap")
@@ -61,7 +63,15 @@ class VenueSeatmapControllerTest {
                 .andExpect(jsonPath("$.cancelItemSeqs[0]").value(11))
                 .andExpect(jsonPath("$.cancelItemSeqs[2]").value(13))
                 .andExpect(jsonPath("$.events[0].eventId").value("E1"))
-                .andExpect(jsonPath("$.events[0].seatCount").value(3));
+                .andExpect(jsonPath("$.events[0].seatCount").value(3))
+                .andExpect(jsonPath("$.events[0].orders[0].orderNumber").value("O1"))
+                .andExpect(jsonPath("$.events[0].orders[0].nickname").value("포도"))
+                .andExpect(jsonPath("$.events[0].orders[0].seats[0].itemSeq").value(11))
+                .andExpect(jsonPath("$.events[0].orders[0].seats[0].section").value("A구역"))
+                .andExpect(jsonPath("$.events[0].orders[0].seats[0].rowNumber").value("B"))
+                .andExpect(jsonPath("$.events[0].orders[0].seats[0].seatNumber").value(2))
+                .andExpect(jsonPath("$.events[0].orders[0].seats[0].grade").value("VIP"))
+                .andExpect(jsonPath("$.events[0].orders[0].seats[0].price").value(10000));
     }
 
     @Test

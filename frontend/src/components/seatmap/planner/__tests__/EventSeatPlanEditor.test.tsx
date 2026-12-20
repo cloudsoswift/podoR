@@ -275,3 +275,29 @@ test("저장 실패 시 서버가 준 사유를 보여준다", async () => {
   await user.click(await screen.findByRole("button", { name: "저장" }));
   expect(await screen.findByText("등급 이름이 중복되었습니다: VIP")).toBeInTheDocument();
 });
+
+test("이름 없는 등급으로 칠한 좌석이 있으면 저장하지 않고 좌석 수를 알린다", async () => {
+  const { user, sectionSelect, save } = setup(twoGrades);
+  await screen.findByRole("button", { name: A1 });
+  await user.click(screen.getByRole("button", { name: "+ 등급 추가" }));
+  await user.selectOptions(sectionSelect("A구역"), "이름 없는 등급");
+  await user.click(screen.getByRole("button", { name: "저장" }));
+
+  expect(
+    await screen.findByText(
+      "이름 없는 등급이 좌석 2석에 지정되어 있습니다. 등급명을 입력하거나 등급을 삭제해 주세요.",
+    ),
+  ).toBeInTheDocument();
+
+  // 이름을 채우면 저장된다(앞의 저장은 요청을 보내지 않았으므로 처음 받은 요청이 이것이다)
+  await user.type(screen.getAllByPlaceholderText("등급명 (예: VIP)")[2], "S");
+  const sent = await save();
+  expect(sent.seats).toEqual([seatA(1, "S"), seatA(2, "S")]);
+});
+
+test("좌석을 칠하지 않은 이름 없는 등급은 빼고 저장한다", async () => {
+  const { user, save } = setup(twoGrades);
+  await screen.findByRole("button", { name: A1 });
+  await user.click(screen.getByRole("button", { name: "+ 등급 추가" }));
+  expect((await save()).grades).toEqual([VIP, R]);
+});

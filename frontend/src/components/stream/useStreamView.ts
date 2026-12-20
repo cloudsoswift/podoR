@@ -6,17 +6,17 @@ import { getStreamView, StreamView } from "@/lib/api/stream";
 
 const DEFAULT_MS = 5000;
 const INTERRUPTED_MS = 2000; // 재송출하면 시청 화면이 빨리 돌아오도록
-const VOD_READY_MS = 60000; // 더 바뀔 상태는 없고 관람 쿠키(10분) 연장만 필요하다
+// READY: 더 바뀔 상태는 없고 관람 쿠키(10분) 연장만 필요하다. FAILED: 관리자가 재시도하면 화면이 따라가도록.
+const VOD_SETTLED_MS = 60000;
 
 /**
- * 다음 폴링까지의 지연(ms). null 이면 더 부르지 않는다.
+ * 다음 폴링까지의 지연(ms).
  * view 가 없으면(요청 실패 등) 상태를 모르니 기본 주기로 다시 시도한다.
  */
-export function nextPollDelay(view: StreamView | null): number | null {
+export function nextPollDelay(view: StreamView | null): number {
   if (!view) return DEFAULT_MS;
   if (view.status === "INTERRUPTED") return INTERRUPTED_MS;
-  if (view.status === "ENDED" && view.vodStatus === "READY") return VOD_READY_MS;
-  if (view.status === "ENDED" && view.vodStatus === "FAILED") return null;
+  if (view.status === "ENDED" && (view.vodStatus === "READY" || view.vodStatus === "FAILED")) return VOD_SETTLED_MS;
   return DEFAULT_MS;
 }
 
@@ -34,8 +34,8 @@ export function useStreamView(eventId: string) {
     let active = true;
     let timer: ReturnType<typeof setTimeout> | undefined;
 
-    function schedule(delay: number | null) {
-      if (active && delay !== null) timer = setTimeout(load, delay);
+    function schedule(delay: number) {
+      if (active) timer = setTimeout(load, delay);
     }
 
     async function load() {
