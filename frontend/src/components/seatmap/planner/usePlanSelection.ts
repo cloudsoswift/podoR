@@ -39,6 +39,7 @@ export function usePlanSelection(pz: PanZoom, seats: PlanSelectableSeat[]) {
   const [marquee, setMarquee] = useState<{ x: number; y: number; w: number; h: number } | null>(null);
   const dragRef = useRef<Drag | null>(null);
   const clear = useCallback(() => setSelected(new Set()), []);
+  const select = useCallback((keys: Iterable<string>) => setSelected(new Set(keys)), []); // 지금 선택을 바꾼다
 
   // 지금 화면에 있고 선택 가능한 좌석만 선택으로 친다(배치가 바뀌어 사라진 좌석은 빠진다).
   const selected = useMemo(() => {
@@ -134,6 +135,7 @@ export function usePlanSelection(pz: PanZoom, seats: PlanSelectableSeat[]) {
   return {
     selected,
     toggle,
+    select,
     clear,
     marquee,
     svgHandlers: { onPointerDown, onPointerMove, onPointerUp, onPointerCancel: onPointerUp },

@@ -6,6 +6,8 @@ import org.junit.jupiter.api.AfterAll;
 import org.junit.jupiter.api.BeforeAll;
 import org.junit.jupiter.api.BeforeEach;
 import org.junit.jupiter.api.Test;
+import org.junit.jupiter.params.ParameterizedTest;
+import org.junit.jupiter.params.provider.ValueSource;
 import org.testcontainers.containers.GenericContainer;
 import org.testcontainers.containers.wait.strategy.Wait;
 
@@ -22,7 +24,7 @@ import static org.assertj.core.api.Assertions.assertThat;
 import static org.assertj.core.api.Assertions.assertThatThrownBy;
 
 /**
- * 좌석맵 저장의 회차 좌석 잠금(EventSeatRepository.LOCK_BY_SEAT_SEQS_SQL)이 실제 PostgreSQL 에서
+ * 좌석맵 저장·좌석 배치 저장의 회차 좌석 잠금(EventSeatRepository.LOCK_BY_SEAT_SEQS_SQL, LOCK_BY_SEQS_SQL)이 실제 PostgreSQL 에서
  * 예매 항목 INSERT(FK 검사의 FOR KEY SHARE)를 막는지 확인한다. H2 로는 이 잠금 충돌을 재현할 수 없다.
  */
 class EventSeatLockPostgresTest {
@@ -110,9 +112,10 @@ class EventSeatLockPostgresTest {
         return a;
     }
 
-    @Test
-    void FOR_UPDATE_는_예매항목_INSERT를_막고_삭제_커밋_뒤_FK_위반() throws Exception {
-        String sql = EventSeatRepository.LOCK_BY_SEAT_SEQS_SQL.replace(":seatSeqs", "?");
+    @ParameterizedTest
+    @ValueSource(strings = {EventSeatRepository.LOCK_BY_SEAT_SEQS_SQL, EventSeatRepository.LOCK_BY_SEQS_SQL})
+    void FOR_UPDATE_는_예매항목_INSERT를_막고_삭제_커밋_뒤_FK_위반(String lockSql) throws Exception {
+        String sql = lockSql.replaceAll(":\\w+", "?");
         try (Connection a = lockWith(sql)) {
             CompletableFuture<Void> insert = insertItemAsync();
             Thread.sleep(500);

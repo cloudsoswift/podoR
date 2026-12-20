@@ -5,9 +5,11 @@ import cloudsoswift.podoR.domain.event.dto.EventSeatPlanRequest;
 import cloudsoswift.podoR.domain.event.dto.EventSeatPlanRequest.GradeItem;
 import cloudsoswift.podoR.domain.event.dto.EventSeatPlanRequest.PlanSeat;
 import cloudsoswift.podoR.domain.event.dto.EventSeatPlanResponse;
+import cloudsoswift.podoR.domain.event.dto.SeatKey;
 import cloudsoswift.podoR.domain.event.entity.Event;
 import cloudsoswift.podoR.domain.event.entity.EventGrade;
 import cloudsoswift.podoR.domain.event.entity.EventSeat;
+import cloudsoswift.podoR.domain.event.entity.SeatStatus;
 import cloudsoswift.podoR.domain.event.repository.EventGradeRepository;
 import cloudsoswift.podoR.domain.event.repository.EventRepository;
 import cloudsoswift.podoR.domain.event.repository.EventSeatRepository;
@@ -15,7 +17,10 @@ import cloudsoswift.podoR.domain.queue.WaitingQueueService;
 import cloudsoswift.podoR.domain.seat.entity.Seat;
 import cloudsoswift.podoR.domain.seat.repository.SeatRepository;
 import cloudsoswift.podoR.domain.seatview.cache.SeatViewSnapshotCache;
+import cloudsoswift.podoR.domain.ticketing.entity.TicketingItem;
+import cloudsoswift.podoR.domain.ticketing.entity.TicketingOrder;
 import cloudsoswift.podoR.domain.ticketing.hold.SeatHoldService;
+import cloudsoswift.podoR.domain.ticketing.repository.TicketingItemRepository;
 import cloudsoswift.podoR.domain.user.entity.User;
 import cloudsoswift.podoR.domain.user.repository.UserRepository;
 import cloudsoswift.podoR.domain.venue.entity.Venue;
@@ -27,9 +32,13 @@ import org.junit.jupiter.api.Test;
 import org.junit.jupiter.params.ParameterizedTest;
 import org.junit.jupiter.params.provider.Arguments;
 import org.junit.jupiter.params.provider.MethodSource;
+import org.junit.jupiter.params.provider.ValueSource;
+import org.mockito.InOrder;
 import org.springframework.beans.factory.annotation.Autowired;
 import org.springframework.boot.test.context.SpringBootTest;
+import org.springframework.jdbc.core.JdbcTemplate;
 import org.springframework.test.context.bean.override.mockito.MockitoBean;
+import org.springframework.test.context.bean.override.mockito.MockitoSpyBean;
 import org.springframework.transaction.annotation.Transactional;
 import org.springframework.web.server.ResponseStatusException;
 
@@ -46,6 +55,10 @@ import java.util.stream.Stream;
 import static org.assertj.core.api.Assertions.assertThat;
 import static org.assertj.core.api.Assertions.assertThatThrownBy;
 import static org.mockito.ArgumentMatchers.anyLong;
+import static org.mockito.ArgumentMatchers.any;
+import static org.mockito.ArgumentMatchers.anyCollection;
+import static org.mockito.Mockito.inOrder;
+import static org.mockito.Mockito.never;
 import static org.mockito.Mockito.verify;
 import static org.mockito.Mockito.when;
 
@@ -55,15 +68,18 @@ class EventSeatPlanServiceTest {
 
     @Autowired EventSeatPlanService service;
     @Autowired EntityManager em;
+    @Autowired JdbcTemplate jdbc;
 
     @Autowired UserRepository userRepository;
     @Autowired VenueRepository venueRepository;
     @Autowired SeatRepository seatRepository;
     @Autowired EventRepository eventRepository;
-    @Autowired EventSeatRepository eventSeatRepository;
     @Autowired EventGradeRepository eventGradeRepository;
 
-    // VenueSeatmapRefundTest 와 같은 목 구성(컨텍스트 캐시 공유)
+    // 잠금 → 예매 조회 순서 확인용
+    @MockitoSpyBean EventSeatRepository eventSeatRepository;
+    @MockitoSpyBean TicketingItemRepository ticketingItemRepository;
+
     @MockitoBean SeatHoldService seatHoldService;
     @MockitoBean WaitingQueueService waitingQueue;
     @MockitoBean SeatVersionGenerator seatVersionGenerator;
@@ -263,6 +279,146 @@ class EventSeatPlanServiceTest {
         long maxBefore = before.values().stream().mapToLong(Long::longValue).max().orElseThrow();
         assertThat(after.get("A-2").getChangeVersion()).isGreaterThan(maxBefore);
         assertThat(after.get("B-1").getChangeVersion()).isGreaterThan(maxBefore);
+    }
+
+    /** 저장이 좌석을 읽은 뒤(버전 발급 시점) 결제 확정이 좌석을 SOLD 로 바꾼 상황을 만든다. */
+    void 저장하는_사이_모든_좌석이_팔린다() {
+        when(seatVersionGenerator.next(anyLong())).thenAnswer(inv -> {
+            jdbc.update("UPDATE event_seat SET status = 'SOLD' WHERE event_seq = ?", event.getSeq());
+            return versions.incrementAndGet();
+        });
+    }
+
+    @Test
+    void 좌석_등급을_바꿔도_그사이_바뀐_판매_상태를_되돌리지_않는다() {
+        save(List.of(g("VIP", 150000), g("R", 110000)), s("A", 1, "VIP"));
+        Long vip = seqOf("VIP");
+        Long r = seqOf("R");
+        em.clear();
+        저장하는_사이_모든_좌석이_팔린다();
+
+        save(List.of(g(vip, "VIP", 150000, "#e11d48"), g(r, "R", 110000, "#e11d48")), s("A", 1, "R"));
+
+        EventSeat a1 = seatsByKey().get("A-1");
+        assertThat(a1.getSeatGrade()).isEqualTo("R");
+        assertThat(a1.getStatus()).isEqualTo(SeatStatus.SOLD);
+    }
+
+    @Test
+    void 등급_가격을_바꿔도_그사이_바뀐_판매_상태를_되돌리지_않는다() {
+        save(List.of(g("VIP", 150000)), s("A", 1, "VIP"));
+        Long vip = seqOf("VIP");
+        em.clear();
+        저장하는_사이_모든_좌석이_팔린다();
+
+        save(List.of(g(vip, "VIP", 99000, "#e11d48")), s("A", 1, "VIP"));
+
+        EventSeat a1 = seatsByKey().get("A-1");
+        assertThat(a1.getPrice()).isEqualTo(99000);
+        assertThat(a1.getStatus()).isEqualTo(SeatStatus.SOLD);
+    }
+
+    @Test
+    void 좌석을_다른_등급으로_옮기면서_원래_등급을_지울_수_있다() {
+        save(List.of(g("VIP", 150000), g("R", 110000)), s("A", 1, "VIP"), s("A", 2, "VIP"));
+        Long r = seqOf("R");
+        em.clear();
+
+        save(List.of(g(r, "R", 110000, "#e11d48"), g("S", 50000)), s("A", 1, "R"), s("A", 2, "S"));
+
+        assertThat(gradesByName()).containsOnlyKeys("R", "S");
+        assertThat(seatsByKey().get("A-1").getSeatGrade()).isEqualTo("R");
+        assertThat(seatsByKey().get("A-2").getSeatGrade()).isEqualTo("S");
+    }
+
+    /** 좌석 "A-1" 등에 이 상태의 예매 항목을 만들고 그 seq 를 돌려준다. */
+    Long book(String seatKey, String status) {
+        EventSeat seat = seatsByKey().get(seatKey);
+        TicketingOrder order = TicketingOrder.pending(seat.getEvent(), seat.getEvent().getHost(), "O-" + seatKey + "-" + status, List.of(seat));
+        em.persist(order);
+        em.flush();
+        Long itemSeq = order.getItems().get(0).getSeq();
+        jdbc.update("UPDATE ticketing_item SET status = ? WHERE seq = ?", status, itemSeq);
+        em.clear();
+        return itemSeq;
+    }
+
+    @ParameterizedTest
+    @ValueSource(strings = {"PAID", "PENDING"})
+    void 유효한_예매가_있는_좌석을_미판매로_바꾸면_막고_아무것도_바꾸지_않는다(String status) {
+        save(List.of(g("VIP", 150000)), s("A", 1, "VIP"), s("A", 2, "VIP"), s("A", 3, "VIP"));
+        Long vip = seqOf("VIP");
+        Long item = book("A-2", status);
+
+        // A-2(예매됨)·A-3(예매 없음)을 빼고, 등급 이름도 바꾸는 저장
+        assertThatThrownBy(() -> save(List.of(g(vip, "VVIP", 150000, "#e11d48")), s("A", 1, "VVIP")))
+                .isInstanceOfSatisfying(BookedSeatRemovalException.class, e -> {
+                    assertThat(e.getSeats()).containsExactly(new SeatKey("A", "1", 2));
+                    assertThat(e.getMessage()).isEqualTo("예매된 좌석 1석은 미판매로 바꿀 수 없습니다.");
+                });
+
+        // 롤백에 기대지 않고도 그대로다
+        em.flush();
+        em.clear();
+        assertThat(seatsByKey()).containsOnlyKeys("A-1", "A-2", "A-3");
+        assertThat(gradesByName()).containsOnlyKeys("VIP");
+        assertThat(em.find(TicketingItem.class, item).getEventSeat()).isNotNull();
+    }
+
+    @ParameterizedTest
+    @ValueSource(strings = {"CANCELLED", "EXPIRED", "FAILED"})
+    void 끝난_예매만_있는_좌석은_연결만_끊고_미판매로_바꾼다(String status) {
+        save(List.of(g("VIP", 150000)), s("A", 1, "VIP"), s("A", 2, "VIP"));
+        Long vip = seqOf("VIP");
+        Long item = book("A-2", status);
+
+        save(List.of(g(vip, "VIP", 150000, "#e11d48")), s("A", 1, "VIP"));
+
+        assertThat(seatsByKey()).containsOnlyKeys("A-1");
+        TicketingItem after = em.find(TicketingItem.class, item);
+        assertThat(after.getEventSeat()).isNull();
+        assertThat(after.getStatus()).isEqualTo(status);
+        assertThat(after.getSection() + after.getRowNumber() + after.getSeatNumber()).isEqualTo("A12");
+    }
+
+    @Test
+    void 지울_좌석을_잠근_뒤에_예매를_확인한다() {
+        save(List.of(g("VIP", 150000)), s("A", 1, "VIP"), s("A", 2, "VIP"));
+        Long vip = seqOf("VIP");
+        Long a2 = seatsByKey().get("A-2").getSeq();
+        em.clear();
+
+        save(List.of(g(vip, "VIP", 150000, "#e11d48")), s("A", 1, "VIP"));
+
+        InOrder order = inOrder(eventSeatRepository, ticketingItemRepository);
+        order.verify(eventSeatRepository).lockBySeqs(List.of(a2));
+        order.verify(ticketingItemRepository).findBookedEventSeatSeqs(anyCollection());
+    }
+
+    @Test
+    void 지울_좌석이_없으면_잠그지_않는다() {
+        save(List.of(g("VIP", 150000)), s("A", 1, "VIP"));
+
+        verify(eventSeatRepository, never()).lockBySeqs(any());
+    }
+
+    @Test
+    void 끝난_예매와_유효한_예매가_같이_있는_좌석은_막는다() {
+        save(List.of(g("VIP", 150000)), s("A", 1, "VIP"));
+        book("A-1", "EXPIRED");
+        book("A-1", "PAID");
+
+        assertThatThrownBy(() -> save(List.of())).isInstanceOf(BookedSeatRemovalException.class);
+    }
+
+    @Test
+    void 예매된_좌석의_등급은_바꿀_수_있다() {
+        save(List.of(g("VIP", 150000)), s("A", 1, "VIP"));
+        book("A-1", "PAID");
+
+        save(List.of(g("R", 110000)), s("A", 1, "R"));
+
+        assertThat(seatsByKey().get("A-1").getSeatGrade()).isEqualTo("R");
     }
 
     @Test
