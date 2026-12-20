@@ -34,6 +34,15 @@ public interface EventSeatRepository extends JpaRepository<EventSeat, Long> {
     @Query(value = LOCK_BY_SEAT_SEQS_SQL, nativeQuery = true)
     List<Long> lockBySeatSeqs(@Param("seatSeqs") Collection<Long> seatSeqs);
 
+    /**
+     * 좌석 배치 저장이 지울 회차 좌석 잠금. 잠금 종류와 순서의 이유, 교착 조건은 {@link #LOCK_BY_SEAT_SEQS_SQL} 과 같다.
+     * 그 회차의 좌석만 잠근다(좌석 seq 로 잠그면 같은 공연장의 다른 회차까지 멈춘다).
+     */
+    String LOCK_BY_SEQS_SQL = "SELECT seq FROM event_seat WHERE seq IN (:seqs) ORDER BY seq FOR UPDATE";
+
+    @Query(value = LOCK_BY_SEQS_SQL, nativeQuery = true)
+    List<Long> lockBySeqs(@Param("seqs") Collection<Long> seqs);
+
     // 좌석맵 저장 시 정리 대상: 해당 좌석들의 모든 회차 좌석(삭제된 회차 포함), 회차 fetch join
     @Query("SELECT es FROM EventSeat es JOIN FETCH es.event JOIN FETCH es.grade WHERE es.seat.seq IN :seatSeqs")
     List<EventSeat> findAllBySeatSeqIn(@Param("seatSeqs") Collection<Long> seatSeqs);

@@ -16,6 +16,7 @@ import cloudsoswift.podoR.domain.event.repository.EventSeatRepository;
 import cloudsoswift.podoR.domain.seat.entity.Seat;
 import cloudsoswift.podoR.domain.seat.repository.SeatRepository;
 import cloudsoswift.podoR.domain.seatview.cache.SeatViewSnapshotCache;
+import cloudsoswift.podoR.domain.ticketing.repository.TicketingItemRepository;
 import jakarta.persistence.EntityManager;
 import lombok.RequiredArgsConstructor;
 import org.springframework.http.HttpStatus;
@@ -51,6 +52,7 @@ public class EventSeatPlanService {
     private final EventSeatRepository eventSeatRepository;
     private final EventGradeRepository eventGradeRepository;
     private final SeatRepository seatRepository;
+    private final TicketingItemRepository ticketingItemRepository;
     private final SeatVersionGenerator versionGenerator;
     private final SeatViewSnapshotCache seatViewSnapshotCache;
     private final EntityManager entityManager;
@@ -68,7 +70,10 @@ public class EventSeatPlanService {
         return new EventSeatPlanResponse(grades, seats);
     }
 
-    /** 좌석 플랜 저장: 등급 upsert → 좌석 diff → 안 쓰는 등급 삭제 → 스냅샷 캐시 무효화. */
+    /**
+     * 좌석 플랜 저장: 목표에서 빠진 좌석 삭제 → 등급 upsert → 좌석 생성·등급 변경 → 안 쓰는 등급 삭제 → 스냅샷 캐시 무효화.
+     * 유효한 예매가 있는 좌석이 빠지면 {@link BookedSeatRemovalException} 으로 아무것도 바꾸지 않는다.
+     */
     @Transactional
     public void savePlan(String eventId, EventSeatPlanRequest req) {
         Event event = findEvent(eventId);
@@ -80,7 +85,28 @@ public class EventSeatPlanService {
         for (EventGrade g : existing) existingBySeq.put(g.getSeq(), g);
         validate(items, planSeats, existingBySeq);
 
-        // 1) 등급 upsert. 이름이 바뀌는 기존 등급은 먼저 임시 이름으로 비켜 둔다(A↔B 맞바꿈이 유일 제약에 걸리지 않게).
+        // 1) 좌석 diff. 목표 좌석 = 요청 좌석 중 공연장에 있고 사용 가능한 좌석
+        Map<SeatKey, String> gradeOfKey = new HashMap<>();
+        for (PlanSeat ps : planSeats) {
+            gradeOfKey.put(new SeatKey(ps.getSection(), ps.getRowNumber(), ps.getSeatNumber()), ps.getGrade().trim());
+        }
+        Map<Long, Seat> targetBySeatSeq = new LinkedHashMap<>();
+        Map<Long, String> targetGradeName = new HashMap<>();
+        for (Seat seat : seatRepository.findByVenueSeq(event.getVenue().getSeq())) {
+            if (Boolean.FALSE.equals(seat.getIsAvailable())) continue;
+            String grade = gradeOfKey.get(keyOf(seat));
+            if (grade == null) continue;
+            targetBySeatSeq.put(seat.getSeq(), seat);
+            targetGradeName.put(seat.getSeq(), grade);
+        }
+        List<EventSeat> current = eventSeatRepository.findAllByEventSeqWithSeat(event.getSeq());
+        Map<Long, EventSeat> currentBySeatSeq = new HashMap<>();
+        for (EventSeat es : current) currentBySeatSeq.put(es.getSeat().getSeq(), es);
+
+        // 막힐 수 있는 일이므로 다른 값을 바꾸기 전에 먼저 한다.
+        removeSeats(current.stream().filter(es -> !targetBySeatSeq.containsKey(es.getSeat().getSeq())).toList());
+
+        // 2) 등급 upsert. 이름이 바뀌는 기존 등급은 먼저 임시 이름으로 비켜 둔다(A↔B 맞바꿈이 유일 제약에 걸리지 않게).
         Set<Long> shownChanged = new HashSet<>(); // 가격이나 이름이 바뀐 등급(좌석 응답 값이 달라짐)
         boolean renamed = false;
         for (GradeItem item : items) {
@@ -116,32 +142,11 @@ public class EventSeatPlanService {
         toDelete.forEach(EventSeatPlanService::park);
         entityManager.flush();
 
-        // 2) 좌석 diff. 목표 좌석 = 요청 좌석 중 공연장에 있고 사용 가능한 좌석
-        Map<SeatKey, String> gradeOfKey = new HashMap<>();
-        for (PlanSeat ps : planSeats) {
-            gradeOfKey.put(new SeatKey(ps.getSection(), ps.getRowNumber(), ps.getSeatNumber()), ps.getGrade());
-        }
-        Map<Long, Seat> targetBySeatSeq = new LinkedHashMap<>();
-        Map<Long, EventGrade> targetGrade = new HashMap<>();
-        for (Seat seat : seatRepository.findByVenueSeq(event.getVenue().getSeq())) {
-            if (Boolean.FALSE.equals(seat.getIsAvailable())) continue;
-            String grade = gradeOfKey.get(new SeatKey(seat.getSection(), seat.getRowNumber(), seat.getSeatNumber()));
-            if (grade == null) continue;
-            targetBySeatSeq.put(seat.getSeq(), seat);
-            targetGrade.put(seat.getSeq(), gradeByName.get(grade.trim()));
-        }
-
-        List<EventSeat> current = eventSeatRepository.findAllByEventSeqWithSeat(event.getSeq());
-        Map<Long, EventSeat> currentBySeatSeq = new HashMap<>();
-        for (EventSeat es : current) currentBySeatSeq.put(es.getSeat().getSeq(), es);
-
-        for (EventSeat es : current) {
-            if (!targetBySeatSeq.containsKey(es.getSeat().getSeq())) eventSeatRepository.delete(es);
-        }
+        // 3) 좌석 생성·등급 변경
         List<EventSeat> toCreate = new ArrayList<>();
         Map<EventGrade, List<Long>> toChange = new LinkedHashMap<>(); // 새 등급(또는 값이 바뀐 등급) → 회차 좌석
         for (Map.Entry<Long, Seat> e : targetBySeatSeq.entrySet()) {
-            EventGrade grade = targetGrade.get(e.getKey());
+            EventGrade grade = gradeByName.get(targetGradeName.get(e.getKey()));
             EventSeat es = currentBySeatSeq.get(e.getKey());
             if (es == null) {
                 toCreate.add(EventSeat.builder()
@@ -159,7 +164,7 @@ public class EventSeatPlanService {
                 eventSeatRepository.changeGrade(seqs, grade, versionGenerator.next(event.getSeq())));
         entityManager.flush();
 
-        // 3) 요청에 없는 등급 삭제(좌석 정리 뒤 — 좌석이 지울 등급을 가리킨 채로 지우지 않는다).
+        // 4) 요청에 없는 등급 삭제(좌석 정리 뒤 — 좌석이 지울 등급을 가리킨 채로 지우지 않는다).
         //    메모리의 좌석은 아직 옛 등급을 가리키므로 엔티티 삭제 대신 벌크 삭제를 쓴다.
         if (!toDelete.isEmpty()) {
             eventGradeRepository.deleteAllByIdInBatch(toDelete.stream().map(EventGrade::getSeq).toList());
@@ -167,6 +172,29 @@ public class EventSeatPlanService {
 
         // 좌석 플랜이 바뀌었으니 seat-view 스냅샷 캐시 무효화
         seatViewSnapshotCache.evict(eventId);
+    }
+
+    /**
+     * 회차 좌석을 지운다(미판매). 좌석을 먼저 잠근 뒤 예매를 확인해 그 사이 생긴 주문까지 본다.
+     * 유효한 예매가 있으면 막고, 취소·만료·실패한 예매 항목은 연결만 끊는다(좌석 정보는 예매 항목에 스냅샷으로 남음).
+     */
+    private void removeSeats(List<EventSeat> seats) {
+        if (seats.isEmpty()) return;
+        List<Long> seqs = seats.stream().map(EventSeat::getSeq).toList();
+        eventSeatRepository.lockBySeqs(seqs);
+        Set<Long> booked = new HashSet<>(ticketingItemRepository.findBookedEventSeatSeqs(seqs));
+        if (!booked.isEmpty()) {
+            throw new BookedSeatRemovalException(seats.stream()
+                    .filter(es -> booked.contains(es.getSeq()))
+                    .map(es -> keyOf(es.getSeat()))
+                    .toList());
+        }
+        ticketingItemRepository.detachEventSeats(seqs);
+        eventSeatRepository.deleteAllByIdInBatch(seqs);
+    }
+
+    private static SeatKey keyOf(Seat seat) {
+        return new SeatKey(seat.getSection(), seat.getRowNumber(), seat.getSeatNumber());
     }
 
     /**
