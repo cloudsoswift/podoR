@@ -16,6 +16,7 @@ import GradeColorPicker from "./GradeColorPicker";
 import {
   Assignments,
   GradeDraft,
+  countUnnamedGradeSeats,
   dropGrade,
   paint,
   restoreAssignments,
@@ -145,6 +146,13 @@ export default function EventSeatPlanEditor({ eventId, venueSeq, initialPlan }: 
   };
 
   async function handleSave() {
+    const unnamedSeats = countUnnamedGradeSeats(drafts, assign);
+    if (unnamedSeats > 0) {
+      setError(
+        `이름 없는 등급이 좌석 ${unnamedSeats}석에 지정되어 있습니다. 등급명을 입력하거나 등급을 삭제해 주세요.`,
+      );
+      return;
+    }
     setSaving(true);
     setError(null);
     try {

@@ -69,6 +69,12 @@ export function sectionValue(assign: Assignments, sectionSeatKeys: string[]): st
   return value ?? null;
 }
 
+/** 이름이 빈(공백뿐 포함) 등급에 칠해진 좌석 수. toPayload 가 조용히 빼 버리므로 저장 전에 검사한다. */
+export function countUnnamedGradeSeats(drafts: GradeDraft[], assign: Assignments): number {
+  const unnamed = new Set(drafts.filter((d) => !d.name.trim()).map((d) => d.key));
+  return [...assign.values()].filter((g) => unnamed.has(g)).length;
+}
+
 /** 저장 요청. 이름은 trim, 이름이 빈 등급은 빼고 그 좌석도 뺀다. 좌석 grade 는 등급 이름. */
 export function toPayload(drafts: GradeDraft[], assign: Assignments): SeatPlanPayload {
   const nameByKey = new Map<string, string>();
