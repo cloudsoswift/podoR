@@ -1,4 +1,4 @@
-import { act, render, screen } from "@testing-library/react";
+import { act, fireEvent, render, screen } from "@testing-library/react";
 import userEvent from "@testing-library/user-event";
 import { http, HttpResponse } from "msw";
 import { server } from "@/mocks/server";
@@ -161,4 +161,69 @@ test("VOD_FAILED_면_폴링을_멈춘다", async () => {
 
 test("ENDED_PROCESSING_이면_폴링을_계속한다", async () => {
   expect(await countPolls(key({ status: "ENDED", vodStatus: "PROCESSING" }), 5000)).toBe(2);
+});
+
+const LOAD_ERROR = "송출 정보를 불러오지 못했습니다.";
+
+/** 호출마다 responses 의 다음 값(마지막 값 유지). null 은 500. 시간을 흘리는 advance 를 넘겨준다. */
+async function withPolls(
+  responses: (StreamKey | null)[],
+  fn: (advance: (ms: number) => Promise<void>, calls: () => number) => Promise<void>,
+) {
+  let call = 0;
+  server.use(
+    http.get(`${BASE_URL}/events/E1/stream-key`, () => {
+      const r = responses[Math.min(call++, responses.length - 1)];
+      return r ? HttpResponse.json(r) : new HttpResponse(null, { status: 500 });
+    }),
+  );
+  const advance = async (ms: number) => {
+    await act(async () => {
+      await jest.advanceTimersByTimeAsync(ms);
+    });
+  };
+  jest.useFakeTimers({ doNotFake: ["queueMicrotask", "nextTick"] });
+  try {
+    await act(async () => {
+      render(<StreamKeyPanel eventId="E1" />);
+    });
+    await advance(100);
+    await fn(advance, () => call);
+  } finally {
+    jest.useRealTimers();
+  }
+}
+
+test("방송_중_폴링이_실패해도_패널을_유지하고_다음_성공에_오류를_지운다", async () => {
+  await withPolls([key({ status: "LIVE" }), null, key({ status: "LIVE" })], async (advance) => {
+    await advance(5000);
+    expect(screen.getByText(LOAD_ERROR)).toBeInTheDocument();
+    expect(screen.getByRole("button", { name: "방송 종료" })).toBeInTheDocument();
+    await advance(5000);
+    expect(screen.queryByText(LOAD_ERROR)).not.toBeInTheDocument();
+  });
+});
+
+test("오류가_떠_있을_때_재발급에_성공하면_오류를_지운다", async () => {
+  server.use(
+    http.post(`${BASE_URL}/events/E1/stream-key/reissue`, () => HttpResponse.json(key({ streamKey: "KEY-BBBB" }))),
+  );
+  await withPolls([key(), null], async (advance) => {
+    await advance(5000);
+    expect(screen.getByText(LOAD_ERROR)).toBeInTheDocument();
+    fireEvent.click(screen.getByRole("button", { name: "재발급" }));
+    fireEvent.click(screen.getByRole("button", { name: "재발급하기" }));
+    await advance(100);
+    expect(screen.getByText(/재발급했습니다/)).toBeInTheDocument();
+    expect(screen.queryByText(LOAD_ERROR)).not.toBeInTheDocument();
+  });
+});
+
+test("첫_조회가_실패해도_다음_폴링에_성공하면_패널이_나온다", async () => {
+  await withPolls([null, key()], async (advance) => {
+    expect(screen.getByText(LOAD_ERROR)).toBeInTheDocument();
+    await advance(5000);
+    expect(screen.queryByText(LOAD_ERROR)).not.toBeInTheDocument();
+    expect(screen.getByText("rtmp://host/live")).toBeInTheDocument();
+  });
 });

@@ -43,6 +43,7 @@ export default function StreamKeyPanel({ eventId }: { eventId: string }) {
   const load = useCallback(async () => {
     try {
       setData(await getStreamKey(eventId));
+      setError(null);
     } catch {
       setError("송출 정보를 불러오지 못했습니다.");
     }
@@ -70,6 +71,7 @@ export default function StreamKeyPanel({ eventId }: { eventId: string }) {
     setBusy(true);
     try {
       setData(await reissueStreamKey(eventId));
+      setError(null);
       setRevealed(false);
       setMessage("스트림 키를 재발급했습니다. OBS 설정도 바꿔 주세요.");
     } catch (e) {
@@ -99,8 +101,13 @@ export default function StreamKeyPanel({ eventId }: { eventId: string }) {
     }
   };
 
-  if (error) return <p className="text-sm text-red-500">{error}</p>;
-  if (!data) return <p className="text-sm text-gray-400">불러오는 중...</p>;
+  if (!data) {
+    return error ? (
+      <p className="text-sm text-red-500">{error}</p>
+    ) : (
+      <p className="text-sm text-gray-400">불러오는 중...</p>
+    );
+  }
 
   const canEnd = data.status === "LIVE" || data.status === "INTERRUPTED";
   const button =
@@ -126,6 +133,8 @@ export default function StreamKeyPanel({ eventId }: { eventId: string }) {
           </button>
         )}
         {message && <p className="text-sm text-gray-600">{message}</p>}
+        {/* 폴링이 실패해도 마지막으로 받은 상태와 종료 버튼은 남긴다. */}
+        {error && <p className="text-sm text-red-500">{error}</p>}
       </section>
 
       <section className="rounded-2xl border border-gray-200 bg-white p-6 shadow-sm space-y-4">
