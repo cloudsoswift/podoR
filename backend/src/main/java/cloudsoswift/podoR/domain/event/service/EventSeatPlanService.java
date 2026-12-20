@@ -88,7 +88,7 @@ public class EventSeatPlanService {
             EventGrade g = existingBySeq.get(item.getSeq());
             if (!g.getName().equals(item.getName().trim())) {
                 shownChanged.add(g.getSeq());
-                g.rename("#" + g.getSeq());
+                park(g);
                 renamed = true;
             }
         }
@@ -113,7 +113,7 @@ public class EventSeatPlanService {
         }
         // 새 등급 이름이 지울 등급의 옛 이름과 같을 수 있으니, 지울 등급도 먼저 비켜 둔다.
         List<EventGrade> toDelete = existing.stream().filter(g -> !kept.contains(g.getSeq())).toList();
-        for (EventGrade g : toDelete) g.rename("#" + g.getSeq());
+        toDelete.forEach(EventSeatPlanService::park);
         entityManager.flush();
 
         // 2) 좌석 diff. 목표 좌석 = 요청 좌석 중 공연장에 있고 사용 가능한 좌석
@@ -163,6 +163,14 @@ public class EventSeatPlanService {
 
         // 좌석 플랜이 바뀌었으니 seat-view 스냅샷 캐시 무효화
         seatViewSnapshotCache.evict(eventId);
+    }
+
+    /**
+     * 등급을 임시 이름으로 비켜 둔다. 저장하는 이름은 항상 trim 하므로, 공백으로 시작하는 이름은
+     * 관리자가 지은 어떤 이름과도 겹치지 않는다.
+     */
+    private static void park(EventGrade g) {
+        g.rename(" " + g.getSeq());
     }
 
     private void validate(List<GradeItem> items, List<PlanSeat> seats, Map<Long, EventGrade> existingBySeq) {
