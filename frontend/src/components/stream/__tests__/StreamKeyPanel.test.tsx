@@ -155,8 +155,22 @@ test("VOD_READY_면_폴링을_멈춘다", async () => {
   expect(await countPolls(key({ status: "ENDED", vodStatus: "READY" }), 15000)).toBe(1);
 });
 
-test("VOD_FAILED_면_폴링을_멈춘다", async () => {
-  expect(await countPolls(key({ status: "ENDED", vodStatus: "FAILED" }), 15000)).toBe(1);
+test("VOD_FAILED_면_60초마다_폴링한다", async () => {
+  expect(await countPolls(key({ status: "ENDED", vodStatus: "FAILED" }), 119000)).toBe(2);
+});
+
+test("VOD_FAILED_뒤_관리자가_재시도하면_새로고침_없이_보이고_5초_주기로_돌아간다", async () => {
+  const failed = key({ status: "ENDED", vodStatus: "FAILED" });
+  const processing = key({ status: "ENDED", vodStatus: "PROCESSING" });
+  const ready = key({ status: "ENDED", vodStatus: "READY" });
+  await withPolls([failed, processing, ready], async (advance, calls) => {
+    await advance(60000);
+    expect(screen.getByText("VOD 만드는 중")).toBeInTheDocument();
+    await advance(5000);
+    expect(screen.getByText("VOD 준비됨")).toBeInTheDocument();
+    await advance(120000);
+    expect(calls()).toBe(3); // 준비되면 멈춘다
+  });
 });
 
 test("ENDED_PROCESSING_이면_폴링을_계속한다", async () => {

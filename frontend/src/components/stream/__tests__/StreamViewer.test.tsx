@@ -167,13 +167,13 @@ test("FAILED_면_실패_안내", async () => {
   expect(await screen.findByText("VOD 를 준비하지 못했습니다.")).toBeInTheDocument();
 });
 
-test.each<[StreamView | null, number | null]>([
+test.each<[StreamView | null, number]>([
   [null, 5000],
   [view({ status: "LIVE" }), 5000],
   [view({ status: "INTERRUPTED" }), 2000],
   [view({ status: "ENDED", vodStatus: "PROCESSING" }), 5000],
   [view({ status: "ENDED", vodStatus: "READY" }), 60000],
-  [view({ status: "ENDED", vodStatus: "FAILED" }), null],
+  [view({ status: "ENDED", vodStatus: "FAILED" }), 60000],
 ])("nextPollDelay_%#", (v, expected) => {
   expect(nextPollDelay(v)).toBe(expected);
 });
@@ -216,12 +216,14 @@ test("INTERRUPTED_면_2초_뒤_다시_부른다", async () => {
   });
 });
 
-test("VOD_FAILED_면_더_부르지_않는다", async () => {
-  const c = countingStub(() => HttpResponse.json(view({ status: "ENDED", vodStatus: "FAILED" })));
+test("VOD_FAILED_면_60초마다_불러_재시도를_새로고침_없이_보여준다", async () => {
+  stub([view({ status: "ENDED", vodStatus: "FAILED" }), view({ status: "ENDED", vodStatus: "PROCESSING" })]);
   await withFakeTimers(async () => {
     await renderViewer();
-    await advance(120000);
-    expect(c.calls).toBe(1);
+    await advance(59000);
+    expect(screen.getByText("VOD 를 준비하지 못했습니다.")).toBeInTheDocument();
+    await advance(1100);
+    expect(screen.getByText("VOD 준비중입니다.")).toBeInTheDocument();
   });
 });
 

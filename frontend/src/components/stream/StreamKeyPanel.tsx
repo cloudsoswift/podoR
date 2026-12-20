@@ -6,6 +6,7 @@ import ConfirmDialog from "@/components/admin/ConfirmDialog";
 import { endStream, getStreamKey, reissueStreamKey, StreamKey, StreamStatus, VodStatus } from "@/lib/api/stream";
 
 const POLL_MS = 5000;
+const VOD_FAILED_POLL_MS = 60000;
 
 const STATUS_LABEL: Record<StreamStatus, string> = {
   SCHEDULED: "송출 전",
@@ -21,16 +22,18 @@ const VOD_LABEL: Record<VodStatus, string> = {
   FAILED: "VOD 만들기 실패 — 관리자에게 문의해 주세요",
 };
 
-/** 종료 후 VOD 가 준비됐거나 실패하면 더 바뀔 상태가 없다. */
-function isFinal(data: StreamKey | null) {
-  return data?.status === "ENDED" && (data.vodStatus === "READY" || data.vodStatus === "FAILED");
+/** 폴링 주기(ms). null 이면 멈춘다 — VOD 가 준비되면 더 바뀔 상태가 없다. 실패는 관리자가 재시도할 수 있어 천천히 계속 본다. */
+function pollInterval(data: StreamKey | null): number | null {
+  if (data?.status !== "ENDED") return POLL_MS;
+  if (data.vodStatus === "READY") return null;
+  return data.vodStatus === "FAILED" ? VOD_FAILED_POLL_MS : POLL_MS;
 }
 
 type Confirming = "reissue" | "end" | null;
 
 /**
  * host 의 OBS 설정값(서버 주소·스트림 키)과 방송 상태·종료. 상태는 5초마다 다시 받고,
- * 종료 후 VOD 가 준비됨·실패가 되면 멈춘다.
+ * 종료 후 VOD 가 실패면 60초마다, 준비되면 멈춘다.
  */
 export default function StreamKeyPanel({ eventId }: { eventId: string }) {
   const [data, setData] = useState<StreamKey | null>(null);
@@ -49,17 +52,17 @@ export default function StreamKeyPanel({ eventId }: { eventId: string }) {
     }
   }, [eventId]);
 
-  const final = isFinal(data);
+  const interval = pollInterval(data);
 
   useEffect(() => {
     load();
   }, [load]);
 
   useEffect(() => {
-    if (final) return;
-    const id = setInterval(load, POLL_MS);
+    if (interval === null) return;
+    const id = setInterval(load, interval);
     return () => clearInterval(id);
-  }, [load, final]);
+  }, [load, interval]);
 
   const copy = async () => {
     if (!data) return;
