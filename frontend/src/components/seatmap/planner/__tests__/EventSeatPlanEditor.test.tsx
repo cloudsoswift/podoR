@@ -80,7 +80,7 @@ function setup(plan: SeatPlanResponse, layout: object | null = doc) {
     status = code;
     failBody = body;
   };
-  return { ...utils, user, svg, seat, save, click, marquee, sectionSelect, outlines, fail };
+  return { ...utils, user, svg, seat, save, click, marquee, sectionSelect, outlines, fail, lastSent: () => sent };
 }
 
 const twoGrades: SeatPlanResponse = { grades: [VIP, R], seats: [] };
@@ -274,6 +274,47 @@ test("저장 실패 시 서버가 준 사유를 보여준다", async () => {
   fail(400, { detail: "등급 이름이 중복되었습니다: VIP" });
   await user.click(await screen.findByRole("button", { name: "저장" }));
   expect(await screen.findByText("등급 이름이 중복되었습니다: VIP")).toBeInTheDocument();
+});
+
+const booked = (...seats: object[]) => ({
+  detail: `예매된 좌석 ${seats.length}석은 미판매로 바꿀 수 없습니다.`,
+  code: "SEAT_PLAN_BOOKED_SEATS",
+  seats,
+});
+
+test("예매된 좌석 때문에 막히면 그 좌석만 지도에 선택하고, 등급을 칠해 다시 저장할 수 있다", async () => {
+  const { user, click, sectionSelect, fail, save, lastSent } = setup({
+    grades: [VIP, R],
+    seats: [seatA(1, "VIP"), seatA(2, "VIP")],
+  });
+  await screen.findByRole("button", { name: A1 });
+  await user.selectOptions(sectionSelect("A구역"), "");
+  click(B1); // 이전 선택은 바뀐다
+  fail(409, booked({ section: "A구역", rowNumber: "A", seatNumber: 2 }));
+  await save();
+
+  expect(
+    await screen.findByText(
+      "예매된 좌석 1석은 미판매로 바꿀 수 없습니다. 지도에 선택해 두었으니 등급을 다시 지정해 주세요.",
+    ),
+  ).toBeInTheDocument();
+  expect(screen.getByText("선택 1석")).toBeInTheDocument();
+  expect(screen.getByRole("button", { name: A2 })).toHaveAttribute("aria-pressed", "true");
+  expect(screen.getByRole("button", { name: B1 })).toHaveAttribute("aria-pressed", "false");
+
+  await user.click(within(screen.getByRole("group", { name: "선택 좌석 등급" })).getByRole("button", { name: "R" }));
+  await user.click(screen.getByRole("button", { name: "저장" }));
+  await waitFor(() => expect(lastSent()?.seats).toEqual([seatA(2, "R")]));
+});
+
+test("막힌 좌석이 지금 배치도에 없으면 서버 사유만 보여준다", async () => {
+  const { save, fail } = setup(twoGrades);
+  await screen.findByRole("button", { name: A1 });
+  fail(409, booked({ section: "C구역", rowNumber: "A", seatNumber: 1 }));
+  await save();
+
+  expect(await screen.findByText("예매된 좌석 1석은 미판매로 바꿀 수 없습니다.")).toBeInTheDocument();
+  expect(screen.queryByText(/^선택 \d+석$/)).not.toBeInTheDocument();
 });
 
 test("이름 없는 등급으로 칠한 좌석이 있으면 저장하지 않고 좌석 수를 알린다", async () => {

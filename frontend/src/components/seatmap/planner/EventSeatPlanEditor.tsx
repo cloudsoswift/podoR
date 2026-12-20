@@ -10,7 +10,7 @@ import { Section } from "@/components/seatmap/core/types";
 import { SeatRow } from "@/components/seatmap/core/seatTypes";
 import { usePanZoom } from "@/components/seatmap/core/usePanZoom";
 import { UNSOLD_COLOR, nextGradeColor, sectionColor } from "@/components/seatmap/core/gradeColors";
-import { SeatPlanResponse, saveSeatPlan } from "@/lib/api/seatPlan";
+import { SeatPlanResponse, bookedSeatsOf, saveSeatPlan } from "@/lib/api/seatPlan";
 import { errorDetail } from "@/lib/api/ticketing";
 import GradeColorPicker from "./GradeColorPicker";
 import {
@@ -159,7 +159,16 @@ export default function EventSeatPlanEditor({ eventId, venueSeq, initialPlan }: 
       await saveSeatPlan(eventId, toPayload(drafts, assign));
       router.push("/admin/events");
     } catch (e) {
-      setError(errorDetail(e, "저장에 실패했습니다."));
+      const reason = errorDetail(e, "저장에 실패했습니다.");
+      // 예매된 좌석 때문에 막혔으면 그 좌석을 골라 두어 등급을 바로 다시 칠할 수 있게 한다.
+      const booked = new Set(bookedSeatsOf(e).map((s) => seatKeyOf(s.section, s.rowNumber, s.seatNumber)));
+      const onMap = seatInfos.filter((si) => si.selectable && booked.has(si.key)).map((si) => si.key);
+      if (onMap.length > 0) {
+        selection.select(onMap);
+        setError(`${reason} 지도에 선택해 두었으니 등급을 다시 지정해 주세요.`);
+      } else {
+        setError(reason);
+      }
       setSaving(false);
     }
   }
