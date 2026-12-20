@@ -13,7 +13,7 @@ import {
   SeatmapCancelPreview,
 } from "@/components/seatmap/core/seatmapApi";
 import ConfirmDialog from "@/components/admin/ConfirmDialog";
-import { formatDateTime } from "@/lib/format";
+import CancelPreviewDetails from "./CancelPreviewDetails";
 
 interface Props {
   venueSeq: number;
@@ -165,13 +165,22 @@ export default function SeatmapRegisterBar({
       <ConfirmDialog
         open={cancelPreview !== null}
         title="예매가 취소됩니다"
-        description={cancelPreview ? cancelDescription(cancelPreview, previewChanged) : undefined}
+        wide
         confirmText="예매 취소하고 저장"
         cancelText="돌아가기"
         loading={status.kind === "loading"}
         onConfirm={() => cancelPreview && submit(cancelPreview.cancelItemSeqs)}
         onCancel={closePreview}
-      />
+      >
+        {cancelPreview && (
+          // 목록이 바뀌면 아코디언 펼침 상태를 처음으로 되돌린다.
+          <CancelPreviewDetails
+            key={cancelPreview.cancelItemSeqs.join(",")}
+            preview={cancelPreview}
+            changed={previewChanged}
+          />
+        )}
+      </ConfirmDialog>
 
       {showJson && (
         <div className="border-t border-gray-100 px-4 py-2">
@@ -197,10 +206,4 @@ export default function SeatmapRegisterBar({
       )}
     </div>
   );
-}
-
-function cancelDescription(p: SeatmapCancelPreview, changed: boolean): string {
-  const events = p.events.map((e) => `${e.title} (${formatDateTime(e.eventDate)}) ${e.seatCount}석`).join(", ");
-  const notice = changed ? "확인하는 사이 취소될 예매가 바뀌었습니다. 바뀐 내용을 다시 확인해 주세요. " : "";
-  return `${notice}이 저장으로 사라지거나 사용 안 함이 된 좌석의 예매, 주문 ${p.cancelOrderCount}건(${p.cancelSeatCount}석)이 취소됩니다. 대상 회차: ${events}`;
 }

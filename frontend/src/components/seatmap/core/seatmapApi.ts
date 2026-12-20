@@ -32,7 +32,24 @@ export interface SeatmapCancelPreview {
   cancelOrderCount: number;
   // 취소될 예매 항목 ID. 확인할 때 그대로 돌려보낸다.
   cancelItemSeqs: number[];
-  events: { eventId: string; title: string; eventDate: string; seatCount: number }[];
+  // 회차 일시순. orders 에는 취소될 좌석만 담긴다.
+  events: {
+    eventId: string;
+    title: string;
+    eventDate: string;
+    seatCount: number;
+    orders: { orderNumber: string; nickname: string; seats: SeatmapCancelSeat[] }[];
+  }[];
+}
+
+/** 취소될 예매 항목. 좌석 정보·가격은 예매 시점 값. */
+export interface SeatmapCancelSeat {
+  itemSeq: number;
+  section: string;
+  rowNumber: string;
+  seatNumber: number | null;
+  grade: string;
+  price: number;
 }
 
 /** 저장 실패가 "취소 확인 필요(409)"면 미리보기를, 아니면 null. */
