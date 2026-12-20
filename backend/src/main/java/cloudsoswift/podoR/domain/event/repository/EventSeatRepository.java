@@ -1,5 +1,6 @@
 package cloudsoswift.podoR.domain.event.repository;
 
+import cloudsoswift.podoR.domain.event.entity.EventGrade;
 import cloudsoswift.podoR.domain.event.entity.EventSeat;
 import cloudsoswift.podoR.domain.event.entity.SeatStatus;
 import org.springframework.data.jpa.repository.JpaRepository;
@@ -72,4 +73,12 @@ public interface EventSeatRepository extends JpaRepository<EventSeat, Long> {
                               @Param("expected") SeatStatus expected,
                               @Param("status") SeatStatus status,
                               @Param("version") Long version);
+
+    // 좌석 배치 저장의 등급 변경. 등급과 change_version 만 바꾼다 — 엔티티로 바꾸고 flush 하면 모든 컬럼을 읽은 시점
+    // 값으로 덮어써, 그사이 결제 확정·취소가 바꾼 판매 상태가 되돌아간다. 메모리의 좌석은 옛 등급을 가리킨 채 남는다.
+    @Modifying(flushAutomatically = true)
+    @Query("UPDATE EventSeat es SET es.grade = :grade, es.changeVersion = :version WHERE es.seq IN :seqs")
+    int changeGrade(@Param("seqs") Collection<Long> seqs,
+                    @Param("grade") EventGrade grade,
+                    @Param("version") Long version);
 }

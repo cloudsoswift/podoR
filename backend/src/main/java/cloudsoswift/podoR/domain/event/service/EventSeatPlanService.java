@@ -139,6 +139,7 @@ public class EventSeatPlanService {
             if (!targetBySeatSeq.containsKey(es.getSeat().getSeq())) eventSeatRepository.delete(es);
         }
         List<EventSeat> toCreate = new ArrayList<>();
+        Map<EventGrade, List<Long>> toChange = new LinkedHashMap<>(); // 새 등급(또는 값이 바뀐 등급) → 회차 좌석
         for (Map.Entry<Long, Seat> e : targetBySeatSeq.entrySet()) {
             EventGrade grade = targetGrade.get(e.getKey());
             EventSeat es = currentBySeatSeq.get(e.getKey());
@@ -148,18 +149,21 @@ public class EventSeatPlanService {
                         .status(SeatStatus.AVAILABLE)
                         .changeVersion(versionGenerator.next(event.getSeq()))
                         .build());
-            } else if (!Objects.equals(es.getGrade().getSeq(), grade.getSeq())) {
-                es.changeGrade(grade, versionGenerator.next(event.getSeq()));
-            } else if (shownChanged.contains(grade.getSeq())) {
-                es.bumpVersion(versionGenerator.next(event.getSeq()));
+            } else if (!Objects.equals(es.getGrade().getSeq(), grade.getSeq()) || shownChanged.contains(grade.getSeq())) {
+                toChange.computeIfAbsent(grade, k -> new ArrayList<>()).add(es.getSeq());
             }
             // 변동 없으면 그대로(changeVersion 유지)
         }
         if (!toCreate.isEmpty()) eventSeatRepository.saveAll(toCreate);
+        toChange.forEach((grade, seqs) ->
+                eventSeatRepository.changeGrade(seqs, grade, versionGenerator.next(event.getSeq())));
         entityManager.flush();
 
-        // 3) 요청에 없는 등급 삭제(좌석 정리 뒤 — 좌석이 지울 등급을 가리킨 채로 지우지 않는다)
-        if (!toDelete.isEmpty()) eventGradeRepository.deleteAll(toDelete);
+        // 3) 요청에 없는 등급 삭제(좌석 정리 뒤 — 좌석이 지울 등급을 가리킨 채로 지우지 않는다).
+        //    메모리의 좌석은 아직 옛 등급을 가리키므로 엔티티 삭제 대신 벌크 삭제를 쓴다.
+        if (!toDelete.isEmpty()) {
+            eventGradeRepository.deleteAllByIdInBatch(toDelete.stream().map(EventGrade::getSeq).toList());
+        }
 
         // 좌석 플랜이 바뀌었으니 seat-view 스냅샷 캐시 무효화
         seatViewSnapshotCache.evict(eventId);

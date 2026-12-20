@@ -64,17 +64,6 @@ public class EventSeat {
         return grade.getPrice();
     }
 
-    /** 등급 변경(재편집 diff). changeVersion 은 호출부에서 새 값으로 갱신. */
-    public void changeGrade(EventGrade grade, Long changeVersion) {
-        this.grade = grade;
-        this.changeVersion = changeVersion;
-    }
-
-    /** 등급 가격이 바뀌는 등 좌석 자체는 그대로지만 증분 피드에 다시 실어야 할 때. */
-    public void bumpVersion(Long changeVersion) {
-        this.changeVersion = changeVersion;
-    }
-
     /** 판매 상태 변경(Phase 2). changeVersion 은 호출부에서 새 값으로 갱신. */
     public void updateStatus(SeatStatus status, Long changeVersion) {
         this.status = status;

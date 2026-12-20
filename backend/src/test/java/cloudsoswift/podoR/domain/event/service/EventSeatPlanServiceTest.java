@@ -8,6 +8,7 @@ import cloudsoswift.podoR.domain.event.dto.EventSeatPlanResponse;
 import cloudsoswift.podoR.domain.event.entity.Event;
 import cloudsoswift.podoR.domain.event.entity.EventGrade;
 import cloudsoswift.podoR.domain.event.entity.EventSeat;
+import cloudsoswift.podoR.domain.event.entity.SeatStatus;
 import cloudsoswift.podoR.domain.event.repository.EventGradeRepository;
 import cloudsoswift.podoR.domain.event.repository.EventRepository;
 import cloudsoswift.podoR.domain.event.repository.EventSeatRepository;
@@ -29,6 +30,7 @@ import org.junit.jupiter.params.provider.Arguments;
 import org.junit.jupiter.params.provider.MethodSource;
 import org.springframework.beans.factory.annotation.Autowired;
 import org.springframework.boot.test.context.SpringBootTest;
+import org.springframework.jdbc.core.JdbcTemplate;
 import org.springframework.test.context.bean.override.mockito.MockitoBean;
 import org.springframework.transaction.annotation.Transactional;
 import org.springframework.web.server.ResponseStatusException;
@@ -55,6 +57,7 @@ class EventSeatPlanServiceTest {
 
     @Autowired EventSeatPlanService service;
     @Autowired EntityManager em;
+    @Autowired JdbcTemplate jdbc;
 
     @Autowired UserRepository userRepository;
     @Autowired VenueRepository venueRepository;
@@ -263,6 +266,56 @@ class EventSeatPlanServiceTest {
         long maxBefore = before.values().stream().mapToLong(Long::longValue).max().orElseThrow();
         assertThat(after.get("A-2").getChangeVersion()).isGreaterThan(maxBefore);
         assertThat(after.get("B-1").getChangeVersion()).isGreaterThan(maxBefore);
+    }
+
+    /** 저장이 좌석을 읽은 뒤(버전 발급 시점) 결제 확정이 좌석을 SOLD 로 바꾼 상황을 만든다. */
+    void 저장하는_사이_모든_좌석이_팔린다() {
+        when(seatVersionGenerator.next(anyLong())).thenAnswer(inv -> {
+            jdbc.update("UPDATE event_seat SET status = 'SOLD' WHERE event_seq = ?", event.getSeq());
+            return versions.incrementAndGet();
+        });
+    }
+
+    @Test
+    void 좌석_등급을_바꿔도_그사이_바뀐_판매_상태를_되돌리지_않는다() {
+        save(List.of(g("VIP", 150000), g("R", 110000)), s("A", 1, "VIP"));
+        Long vip = seqOf("VIP");
+        Long r = seqOf("R");
+        em.clear();
+        저장하는_사이_모든_좌석이_팔린다();
+
+        save(List.of(g(vip, "VIP", 150000, "#e11d48"), g(r, "R", 110000, "#e11d48")), s("A", 1, "R"));
+
+        EventSeat a1 = seatsByKey().get("A-1");
+        assertThat(a1.getSeatGrade()).isEqualTo("R");
+        assertThat(a1.getStatus()).isEqualTo(SeatStatus.SOLD);
+    }
+
+    @Test
+    void 등급_가격을_바꿔도_그사이_바뀐_판매_상태를_되돌리지_않는다() {
+        save(List.of(g("VIP", 150000)), s("A", 1, "VIP"));
+        Long vip = seqOf("VIP");
+        em.clear();
+        저장하는_사이_모든_좌석이_팔린다();
+
+        save(List.of(g(vip, "VIP", 99000, "#e11d48")), s("A", 1, "VIP"));
+
+        EventSeat a1 = seatsByKey().get("A-1");
+        assertThat(a1.getPrice()).isEqualTo(99000);
+        assertThat(a1.getStatus()).isEqualTo(SeatStatus.SOLD);
+    }
+
+    @Test
+    void 좌석을_다른_등급으로_옮기면서_원래_등급을_지울_수_있다() {
+        save(List.of(g("VIP", 150000), g("R", 110000)), s("A", 1, "VIP"), s("A", 2, "VIP"));
+        Long r = seqOf("R");
+        em.clear();
+
+        save(List.of(g(r, "R", 110000, "#e11d48"), g("S", 50000)), s("A", 1, "R"), s("A", 2, "S"));
+
+        assertThat(gradesByName()).containsOnlyKeys("R", "S");
+        assertThat(seatsByKey().get("A-1").getSeatGrade()).isEqualTo("R");
+        assertThat(seatsByKey().get("A-2").getSeatGrade()).isEqualTo("S");
     }
 
     @Test
