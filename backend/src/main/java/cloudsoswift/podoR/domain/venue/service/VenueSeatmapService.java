@@ -31,6 +31,7 @@ import org.springframework.transaction.annotation.Transactional;
 
 import java.time.LocalDateTime;
 import java.util.ArrayList;
+import java.util.Comparator;
 import java.util.HashMap;
 import java.util.HashSet;
 import java.util.LinkedHashMap;
@@ -237,16 +238,25 @@ public class VenueSeatmapService {
             if (toCancel.isEmpty()) return;
             List<Long> cancelItemSeqs = toCancel.stream().map(TicketingItem::getSeq).sorted().toList();
             if (confirmed != null && new HashSet<>(confirmed).equals(new HashSet<>(cancelItemSeqs))) return;
-            Map<Event, List<TicketingItem>> byEvent = new LinkedHashMap<>();
-            for (TicketingItem i : toCancel) {
-                byEvent.computeIfAbsent(i.getTicketingOrder().getEvent(), k -> new ArrayList<>()).add(i);
-            }
+            // 회차(일시순) → 주문 → 좌석
+            Map<Event, Map<TicketingOrder, List<SeatmapCancelPreview.SeatItem>>> byEvent = new LinkedHashMap<>();
+            toCancel.stream()
+                    .sorted(Comparator.comparing((TicketingItem i) -> i.getTicketingOrder().getEvent().getEventDate())
+                            .thenComparing(i -> i.getTicketingOrder().getSeq())
+                            .thenComparing(TicketingItem::getSeq))
+                    .forEach(i -> byEvent
+                            .computeIfAbsent(i.getTicketingOrder().getEvent(), k -> new LinkedHashMap<>())
+                            .computeIfAbsent(i.getTicketingOrder(), k -> new ArrayList<>())
+                            .add(SeatmapCancelPreview.SeatItem.from(i)));
             List<SeatmapCancelPreview.EventItem> events = new ArrayList<>();
-            byEvent.forEach((e, list) -> events.add(new SeatmapCancelPreview.EventItem(
-                    e.getEventId(), e.getTitle(), e.getEventDate(), list.size())));
-            long orders = toCancel.stream().map(TicketingItem::getTicketingOrder).distinct().count();
+            byEvent.forEach((e, byOrder) -> events.add(new SeatmapCancelPreview.EventItem(
+                    e.getEventId(), e.getTitle(), e.getEventDate(),
+                    byOrder.values().stream().mapToInt(List::size).sum(),
+                    byOrder.entrySet().stream().map(o -> new SeatmapCancelPreview.OrderItem(
+                            o.getKey().getOrderNumber(), o.getKey().getUser().getNickname(), o.getValue())).toList())));
+            int orders = events.stream().mapToInt(e -> e.getOrders().size()).sum();
             throw new SeatmapCancelConfirmRequiredException(
-                    new SeatmapCancelPreview(toCancel.size(), (int) orders, cancelItemSeqs, events));
+                    new SeatmapCancelPreview(toCancel.size(), orders, cancelItemSeqs, events));
         }
 
         void apply() {

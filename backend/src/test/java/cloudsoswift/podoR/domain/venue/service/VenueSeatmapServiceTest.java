@@ -251,6 +251,40 @@ class VenueSeatmapServiceTest {
     }
 
     @Test
+    void 미리보기는_회차_일시순으로_주문별_취소_좌석을_담는다() {
+        save(seat("A구역", "k1", "A", 1), seat("A구역", "k1", "A", 2), seat("A구역", "k1", "A", 3));
+        Event later = eventAt("LATER", LocalDateTime.now().plusDays(20));
+        Event sooner = eventAt("SOONER", LocalDateTime.now().plusDays(10));
+        book(later, "O1", seatAt("A", 1));
+        book(sooner, "O2", seatAt("A", 1), seatAt("A", 2), seatAt("A", 3)); // 3번은 계속 판매 → 취소 대상 아님
+        TicketingOrder o3 = book(later, "O3", seatAt("A", 2));
+
+        assertThatThrownBy(() -> service.register(venue.getSeq(), new VenueSeatmapRequest("{}",
+                List.of(off("A구역", "k1", "A", 1), off("A구역", "k1", "A", 2), seat("A구역", "k1", "A", 3)), null)))
+                .isInstanceOfSatisfying(SeatmapCancelConfirmRequiredException.class, ex -> {
+                    List<SeatmapCancelPreview.EventItem> events = ex.getPreview().getEvents();
+                    assertThat(events).extracting(SeatmapCancelPreview.EventItem::getEventId)
+                            .containsExactly("SOONER", "LATER");
+                    assertThat(events.get(0).getOrders()).singleElement().satisfies(o -> {
+                        assertThat(o.getOrderNumber()).isEqualTo("O2");
+                        assertThat(o.getNickname()).isEqualTo("nick-u1");
+                        assertThat(o.getSeats()).extracting(SeatmapCancelPreview.SeatItem::getSeatNumber)
+                                .containsExactly(1, 2);
+                    });
+                    assertThat(events.get(1).getOrders()).extracting(SeatmapCancelPreview.OrderItem::getOrderNumber)
+                            .containsExactly("O1", "O3");
+                    assertThat(events.get(1).getOrders().get(1).getSeats()).singleElement().satisfies(s -> {
+                        assertThat(s.getItemSeq()).isEqualTo(itemSeq(o3));
+                        assertThat(s.getSection()).isEqualTo("A구역");
+                        assertThat(s.getRowNumber()).isEqualTo("A");
+                        assertThat(s.getSeatNumber()).isEqualTo(2);
+                        assertThat(s.getGrade()).isEqualTo("VIP");
+                        assertThat(s.getPrice()).isEqualTo(10000);
+                    });
+                });
+    }
+
+    @Test
     void 확인_개수는_같아도_ID가_다르면_409() {
         save(seat("A구역", "k1", "A", 1), seat("A구역", "k1", "A", 2));
         Event e = eventAt("E1", LocalDateTime.now().plusDays(10));

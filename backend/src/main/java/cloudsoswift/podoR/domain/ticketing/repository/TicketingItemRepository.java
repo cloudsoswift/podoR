@@ -29,9 +29,9 @@ public interface TicketingItemRepository extends JpaRepository<TicketingItem, Lo
            "WHERE o.user.seq = :userSeq AND e.seriesId = :seriesId AND ti.status = 'PAID'")
     List<String> findWatchableEventIds(@Param("userSeq") Long userSeq, @Param("seriesId") String seriesId);
 
-    // 좌석맵 저장 시 정리할 회차 좌석을 참조하는 항목(취소된 것 포함). 주문·회차·결제를 함께 읽는다.
+    // 좌석맵 저장 시 정리할 회차 좌석을 참조하는 항목(취소된 것 포함). 주문·회차·예매자·결제를 함께 읽는다.
     @Query("SELECT ti FROM TicketingItem ti " +
-           "JOIN FETCH ti.ticketingOrder o JOIN FETCH o.event LEFT JOIN FETCH o.payment " +
+           "JOIN FETCH ti.ticketingOrder o JOIN FETCH o.event JOIN FETCH o.user LEFT JOIN FETCH o.payment " +
            "WHERE ti.eventSeat.seq IN :eventSeatSeqs")
     List<TicketingItem> findAllByEventSeatSeqIn(@Param("eventSeatSeqs") Collection<Long> eventSeatSeqs);
 
