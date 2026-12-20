@@ -185,3 +185,24 @@ test("취소가 거절되면 서버 사유를 알린다", async () => {
   await waitFor(() => expect(alertSpy).toHaveBeenCalledWith("취소 마감 시각이 지나 취소할 수 없습니다."));
   alertSpy.mockRestore();
 });
+
+test("취소는 됐는데 다시 불러오기만 실패하면 취소 실패가 아니라 재조회 실패로 알린다", async () => {
+  const bodies = stub([ticket()]);
+  const alertSpy = jest.spyOn(window, "alert").mockImplementation(() => {});
+  const user = userEvent.setup();
+  await renderPage();
+  server.use(http.get(`${BASE_URL}/users/mytickets/O1`, () => new HttpResponse(null, { status: 500 })));
+
+  await user.click(screen.getByRole("checkbox", { name: "A구역 B열 1번" }));
+  await user.click(screen.getByRole("button", { name: "선택한 좌석 취소" }));
+  await user.click(screen.getByRole("button", { name: "좌석 취소" }));
+
+  expect(
+    await screen.findByText("좌석은 취소되었지만 예매 정보를 다시 불러오지 못했습니다. 새로고침해 주세요."),
+  ).toBeInTheDocument();
+  expect(bodies).toHaveLength(1);
+  expect(alertSpy).not.toHaveBeenCalled();
+  // 취소된 좌석을 다시 취소하지 못하게 옛 내역은 치운다
+  expect(screen.queryByRole("checkbox")).not.toBeInTheDocument();
+  alertSpy.mockRestore();
+});
