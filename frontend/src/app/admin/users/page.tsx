@@ -27,7 +27,15 @@ export default function AdminUsersPage() {
     { key: keyword, errorMessage: "사용자 목록을 불러오지 못했습니다." },
   );
 
-  const handleSearch = () => setKeyword(keywordInput.trim());
+  // 삭제 실패 알림은 그 순간의 결과라, 다른 목록으로 옮기면 지운다.
+  const handleSearch = () => {
+    setActionError(null);
+    setKeyword(keywordInput.trim());
+  };
+  const changePage = (p: number) => {
+    setActionError(null);
+    setPage(p);
+  };
 
   const handleDelete = async () => {
     if (!target) return;
@@ -108,7 +116,7 @@ export default function AdminUsersPage() {
         onRowClick={(u) => router.push(`/admin/users/${u.seq}`)}
       />
 
-      <Pagination page={page} totalPages={totalPages} onChange={setPage} />
+      <Pagination page={page} totalPages={totalPages} onChange={changePage} />
 
       <ConfirmDialog
         open={!!target}

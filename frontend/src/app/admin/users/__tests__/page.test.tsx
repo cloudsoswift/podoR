@@ -97,3 +97,27 @@ test("검색하면 1쪽부터 검색 결과를 보여준다", async () => {
     ["검색", "0"],
   ]);
 });
+
+test("삭제 실패 알림은 검색하거나 쪽을 옮기면 사라진다", async () => {
+  server.use(
+    http.get(`${BASE_URL}/admin/users`, ({ request }) => {
+      const p = Number(new URL(request.url).searchParams.get("page"));
+      return HttpResponse.json(pageOf([u(1, `회원${p}`)], 2, p));
+    }),
+    http.delete(`${BASE_URL}/admin/users/1`, () => new HttpResponse(null, { status: 500 })),
+  );
+  const user = userEvent.setup();
+  render(<AdminUsersPage />);
+  await screen.findByText("회원0");
+
+  await deleteRow(user);
+  await screen.findByText("삭제에 실패했습니다.");
+  await user.click(screen.getByRole("button", { name: "다음" }));
+  await screen.findByText("회원1");
+  expect(screen.queryByText("삭제에 실패했습니다.")).not.toBeInTheDocument();
+
+  await deleteRow(user);
+  await screen.findByText("삭제에 실패했습니다.");
+  await user.type(screen.getByPlaceholderText("이메일 / 닉네임 검색"), "회원{Enter}");
+  await waitFor(() => expect(screen.queryByText("삭제에 실패했습니다.")).not.toBeInTheDocument());
+});

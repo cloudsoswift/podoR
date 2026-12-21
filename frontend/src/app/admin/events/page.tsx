@@ -39,13 +39,22 @@ export default function AdminEventsPage() {
     { key: keyword, errorMessage: "이벤트 목록을 불러오지 못했습니다." },
   );
 
-  const handleSearch = () => setKeyword(keywordInput.trim());
+  // 삭제 실패 알림은 그 순간의 결과라, 다른 목록으로 옮기면 지운다.
+  const handleSearch = () => {
+    setActionError(null);
+    setKeyword(keywordInput.trim());
+  };
+  const changePage = (p: number) => {
+    setActionError(null);
+    setPage(p);
+  };
 
   const handleSubmit = async (payload: EventUpdatePayload) => {
     if (editing) {
       await updateEvent(editing.eventId, payload);
       setFormOpen(false);
       setEditing(null);
+      setActionError(null);
       await reload();
     } else {
       // 생성 후 좌석 플랜 페이지로 이동(2스텝)
@@ -150,7 +159,7 @@ export default function AdminEventsPage() {
         emptyMessage="이벤트가 없습니다."
       />
 
-      <Pagination page={page} totalPages={totalPages} onChange={setPage} />
+      <Pagination page={page} totalPages={totalPages} onChange={changePage} />
 
       <EventFormModal
         open={formOpen}

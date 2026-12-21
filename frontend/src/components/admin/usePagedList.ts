@@ -29,12 +29,15 @@ export function usePagedList<T>(fetchPage: (page: number) => Promise<Page<T>>, {
   }
 
   const fetchRef = useRef(fetchPage);
+  // 비동기 작업이 끝난 뒤 부르는 reload 도 그때의 쪽을 불러오도록 지금 쪽을 따로 둔다.
+  const pageRef = useRef(page);
   useLayoutEffect(() => {
     fetchRef.current = fetchPage;
+    pageRef.current = page;
   });
   const latest = useRef(0);
 
-  const load = useCallback(async () => {
+  const load = useCallback(async (page: number) => {
     const id = ++latest.current;
     setLoading(true);
     setError(null);
@@ -54,13 +57,15 @@ export function usePagedList<T>(fetchPage: (page: number) => Promise<Page<T>>, {
       setError(errorMessage);
       setLoading(false);
     }
-  }, [page, errorMessage]);
+  }, [errorMessage]);
 
   // key 가 바뀌면 같은 쪽이어도 다시 불러온다.
   useEffect(() => {
     // eslint-disable-next-line react-hooks/set-state-in-effect
-    load();
-  }, [load, key]);
+    load(page);
+  }, [load, page, key]);
 
-  return { rows, page, setPage, totalPages, loading, error, reload: load };
+  const reload = useCallback(() => load(pageRef.current), [load]);
+
+  return { rows, page, setPage, totalPages, loading, error, reload };
 }

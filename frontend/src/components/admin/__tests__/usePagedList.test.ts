@@ -155,3 +155,30 @@ test("서버가 전체 쪽 수를 그대로 줘도 빈 쪽 이동은 0쪽에서 
   expect(requested).toEqual([0, 2, 1, 0]);
   expect(result.current.rows).toEqual([]);
 });
+
+test("reload 는 만들어진 때가 아니라 부른 때의 쪽을 불러온다", async () => {
+  const requested: number[] = [];
+  const { result } = renderHook(() =>
+    usePagedList(
+      async (p) => {
+        requested.push(p);
+        return pageOf([`p${p}`], 5, p);
+      },
+      { errorMessage: MSG },
+    ),
+  );
+  await waitFor(() => expect(result.current.rows).toEqual(["p0"]));
+  // 재시도 버튼을 누른 렌더의 reload 를 붙잡아 둔다
+  const reloadFromClick = result.current.reload;
+
+  act(() => result.current.setPage(2));
+  await waitFor(() => expect(result.current.rows).toEqual(["p2"]));
+
+  await act(async () => {
+    await reloadFromClick();
+  });
+
+  expect(requested).toEqual([0, 2, 2]);
+  expect(result.current.page).toBe(2);
+  expect(result.current.rows).toEqual(["p2"]);
+});
