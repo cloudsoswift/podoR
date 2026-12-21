@@ -1,11 +1,12 @@
 "use client";
 
-import { useCallback, useEffect, useState } from "react";
+import { useState } from "react";
 import { useRouter } from "next/navigation";
 import DataTable, { Column } from "@/components/admin/DataTable";
 import Pagination from "@/components/admin/Pagination";
 import SearchBar from "@/components/admin/SearchBar";
 import ConfirmDialog from "@/components/admin/ConfirmDialog";
+import { usePagedList } from "@/components/admin/usePagedList";
 import { AdminUserListItem, deleteUser, listUsers } from "@/lib/api/adminUsers";
 import { formatDateTime } from "@/lib/format";
 
@@ -13,54 +14,32 @@ const PAGE_SIZE = 10;
 
 export default function AdminUsersPage() {
   const router = useRouter();
-  const [rows, setRows] = useState<AdminUserListItem[]>([]);
-  const [page, setPage] = useState(0);
-  const [totalPages, setTotalPages] = useState(0);
   const [keywordInput, setKeywordInput] = useState("");
   const [keyword, setKeyword] = useState("");
-  const [loading, setLoading] = useState(true);
-  const [error, setError] = useState<string | null>(null);
 
   const [target, setTarget] = useState<AdminUserListItem | null>(null);
   const [deleting, setDeleting] = useState(false);
+  // 삭제 실패는 표를 바꾸지 않고 표 위에 알린다(조회 오류와 구분)
+  const [actionError, setActionError] = useState<string | null>(null);
 
-  const load = useCallback(async () => {
-    setLoading(true);
-    setError(null);
-    try {
-      const data = await listUsers({
-        page,
-        size: PAGE_SIZE,
-        keyword: keyword || undefined,
-        sort: "createdAt,desc",
-      });
-      setRows(data.content);
-      setTotalPages(data.totalPages);
-    } catch {
-      setError("사용자 목록을 불러오지 못했습니다.");
-    } finally {
-      setLoading(false);
-    }
-  }, [page, keyword]);
+  const { rows, page, setPage, totalPages, loading, error, reload } = usePagedList(
+    (p) => listUsers({ page: p, size: PAGE_SIZE, keyword: keyword || undefined, sort: "createdAt,desc" }),
+    { key: keyword, errorMessage: "사용자 목록을 불러오지 못했습니다." },
+  );
 
-  useEffect(() => {
-    load();
-  }, [load]);
-
-  const handleSearch = () => {
-    setPage(0);
-    setKeyword(keywordInput.trim());
-  };
+  const handleSearch = () => setKeyword(keywordInput.trim());
 
   const handleDelete = async () => {
     if (!target) return;
     setDeleting(true);
+    setActionError(null);
     try {
       await deleteUser(target.seq);
       setTarget(null);
-      await load();
+      await reload();
     } catch {
-      setError("삭제에 실패했습니다.");
+      setActionError("삭제에 실패했습니다.");
+      setTarget(null);
     } finally {
       setDeleting(false);
     }
@@ -114,6 +93,10 @@ export default function AdminUsersPage() {
           placeholder="이메일 / 닉네임 검색"
         />
       </div>
+
+      {actionError && (
+        <div className="rounded-lg bg-red-50 px-4 py-2 text-sm text-red-600">{actionError}</div>
+      )}
 
       <DataTable
         columns={columns}

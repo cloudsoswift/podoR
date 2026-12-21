@@ -1,6 +1,6 @@
 "use client";
 
-import { useCallback, useEffect, useState } from "react";
+import { useState } from "react";
 import Link from "next/link";
 import { useRouter } from "next/navigation";
 import DataTable, { Column } from "@/components/admin/DataTable";
@@ -8,6 +8,7 @@ import Pagination from "@/components/admin/Pagination";
 import SearchBar from "@/components/admin/SearchBar";
 import ConfirmDialog from "@/components/admin/ConfirmDialog";
 import EventFormModal from "@/components/admin/EventFormModal";
+import { usePagedList } from "@/components/admin/usePagedList";
 import {
   createEvent,
   deleteEvent,
@@ -22,12 +23,6 @@ const PAGE_SIZE = 10;
 
 export default function AdminEventsPage() {
   const router = useRouter();
-  const [rows, setRows] = useState<EventItem[]>([]);
-  const [page, setPage] = useState(0);
-  const [totalPages, setTotalPages] = useState(0);
-  const [loading, setLoading] = useState(true);
-  const [error, setError] = useState<string | null>(null);
-
   // 서버 검색 (제목 부분일치)
   const [keyword, setKeyword] = useState("");
   const [keywordInput, setKeywordInput] = useState("");
@@ -36,41 +31,22 @@ export default function AdminEventsPage() {
   const [editing, setEditing] = useState<EventItem | null>(null); // null + formOpen = 생성
   const [target, setTarget] = useState<EventItem | null>(null);
   const [deleting, setDeleting] = useState(false);
+  // 삭제 실패는 표를 바꾸지 않고 표 위에 알린다(조회 오류와 구분)
+  const [actionError, setActionError] = useState<string | null>(null);
 
-  const load = useCallback(async () => {
-    setLoading(true);
-    setError(null);
-    try {
-      const data = await listEvents({
-        page,
-        size: PAGE_SIZE,
-        keyword: keyword || undefined,
-        sort: "createdDate,desc",
-      });
-      setRows(data.content);
-      setTotalPages(data.totalPages);
-    } catch {
-      setError("이벤트 목록을 불러오지 못했습니다.");
-    } finally {
-      setLoading(false);
-    }
-  }, [page, keyword]);
+  const { rows, page, setPage, totalPages, loading, error, reload } = usePagedList(
+    (p) => listEvents({ page: p, size: PAGE_SIZE, keyword: keyword || undefined, sort: "createdDate,desc" }),
+    { key: keyword, errorMessage: "이벤트 목록을 불러오지 못했습니다." },
+  );
 
-  useEffect(() => {
-    load();
-  }, [load]);
-
-  const handleSearch = () => {
-    setPage(0);
-    setKeyword(keywordInput.trim());
-  };
+  const handleSearch = () => setKeyword(keywordInput.trim());
 
   const handleSubmit = async (payload: EventUpdatePayload) => {
     if (editing) {
       await updateEvent(editing.eventId, payload);
       setFormOpen(false);
       setEditing(null);
-      await load();
+      await reload();
     } else {
       // 생성 후 좌석 플랜 페이지로 이동(2스텝)
       const created = await createEvent(payload);
@@ -82,12 +58,14 @@ export default function AdminEventsPage() {
   const handleDelete = async () => {
     if (!target) return;
     setDeleting(true);
+    setActionError(null);
     try {
       await deleteEvent(target.eventId);
       setTarget(null);
-      await load();
+      await reload();
     } catch {
-      setError("삭제에 실패했습니다.");
+      setActionError("삭제에 실패했습니다.");
+      setTarget(null);
     } finally {
       setDeleting(false);
     }
@@ -158,6 +136,10 @@ export default function AdminEventsPage() {
           </button>
         </div>
       </div>
+
+      {actionError && (
+        <div className="rounded-lg bg-red-50 px-4 py-2 text-sm text-red-600">{actionError}</div>
+      )}
 
       <DataTable
         columns={columns}
