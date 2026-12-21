@@ -1,9 +1,10 @@
 "use client";
 
-import { useCallback, useEffect, useState } from "react";
+import { useCallback, useState } from "react";
 import DataTable, { Column } from "@/components/admin/DataTable";
 import Pagination from "@/components/admin/Pagination";
 import Toast from "@/components/admin/Toast";
+import { usePagedList } from "@/components/admin/usePagedList";
 import {
   CompensationStatus,
   listCompensations,
@@ -52,33 +53,23 @@ const RESOLUTION_LABEL: Record<string, string> = {
  */
 export default function PaymentCompensationsPage() {
   const [filter, setFilter] = useState<Filter>("UNRESOLVED");
-  const [rows, setRows] = useState<PaymentCompensation[]>([]);
-  const [page, setPage] = useState(0);
-  const [totalPages, setTotalPages] = useState(0);
-  const [loading, setLoading] = useState(true);
-  const [loadError, setLoadError] = useState<string | null>(null);
   /** 재시도·해결 처리 결과. 필터·페이지를 바꾸거나 새로고침하면 지운다(지난 처리의 결과라서). */
   const [toast, setToast] = useState<{ message: string; tone: "success" | "error" } | null>(null);
   const closeToast = useCallback(() => setToast(null), []);
   const [busySeq, setBusySeq] = useState<number | null>(null);
 
-  const load = useCallback(async () => {
-    setLoading(true);
-    setLoadError(null);
-    try {
-      const data = await listCompensations({ status: filter, page, size: PAGE_SIZE });
-      setRows(data.content);
-      setTotalPages(data.totalPages);
-    } catch {
-      setLoadError("목록을 불러오지 못했습니다.");
-    } finally {
-      setLoading(false);
-    }
-  }, [filter, page]);
-
-  useEffect(() => {
-    load();
-  }, [load]);
+  const {
+    rows,
+    page,
+    setPage,
+    totalPages,
+    loading,
+    error: loadError,
+    reload: load,
+  } = usePagedList((p) => listCompensations({ status: filter, page: p, size: PAGE_SIZE }), {
+    key: filter,
+    errorMessage: "목록을 불러오지 못했습니다.",
+  });
 
   const run = async (seq: number, action: () => Promise<PaymentCompensation>) => {
     setBusySeq(seq);
@@ -187,7 +178,6 @@ export default function PaymentCompensationsPage() {
               value={filter}
               onChange={(e) => {
                 setToast(null);
-                setPage(0);
                 setFilter(e.target.value as Filter);
               }}
               className="rounded-lg border border-gray-200 bg-white px-3 py-2 text-sm"

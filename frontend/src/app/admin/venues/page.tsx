@@ -1,12 +1,13 @@
 "use client";
 
 import axios from "axios";
-import { useCallback, useEffect, useState } from "react";
+import { useState } from "react";
 import Link from "next/link";
 import DataTable, { Column } from "@/components/admin/DataTable";
 import Pagination from "@/components/admin/Pagination";
 import ConfirmDialog from "@/components/admin/ConfirmDialog";
 import VenueFormModal from "@/components/admin/VenueFormModal";
+import { usePagedList } from "@/components/admin/usePagedList";
 import {
   createVenue,
   deleteVenue,
@@ -20,35 +21,16 @@ import { formatDateTime } from "@/lib/format";
 const PAGE_SIZE = 10;
 
 export default function AdminVenuesPage() {
-  const [rows, setRows] = useState<Venue[]>([]);
-  const [page, setPage] = useState(0);
-  const [totalPages, setTotalPages] = useState(0);
-  const [loading, setLoading] = useState(true);
-  const [error, setError] = useState<string | null>(null);
-
   const [formOpen, setFormOpen] = useState(false);
   const [editing, setEditing] = useState<Venue | null>(null);
   const [target, setTarget] = useState<Venue | null>(null);
   const [deleting, setDeleting] = useState(false);
   const [actionError, setActionError] = useState<string | null>(null);
 
-  const load = useCallback(async () => {
-    setLoading(true);
-    setError(null);
-    try {
-      const data = await listVenues({ page, size: PAGE_SIZE, sort: "createdAt,desc" });
-      setRows(data.content);
-      setTotalPages(data.totalPages);
-    } catch {
-      setError("공연장 목록을 불러오지 못했습니다.");
-    } finally {
-      setLoading(false);
-    }
-  }, [page]);
-
-  useEffect(() => {
-    load();
-  }, [load]);
+  const { rows, page, setPage, totalPages, loading, error, reload } = usePagedList(
+    (p) => listVenues({ page: p, size: PAGE_SIZE, sort: "createdAt,desc" }),
+    { errorMessage: "공연장 목록을 불러오지 못했습니다." },
+  );
 
   const handleSubmit = async (payload: VenuePayload) => {
     if (editing) {
@@ -58,7 +40,7 @@ export default function AdminVenuesPage() {
     }
     setFormOpen(false);
     setEditing(null);
-    await load();
+    await reload();
   };
 
   const handleDelete = async () => {
@@ -68,7 +50,7 @@ export default function AdminVenuesPage() {
     try {
       await deleteVenue(target.seq);
       setTarget(null);
-      await load();
+      await reload();
     } catch (e) {
       // 연결된 이벤트가 있으면 백엔드가 409 반환
       if (axios.isAxiosError(e) && e.response?.status === 409) {

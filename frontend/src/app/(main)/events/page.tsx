@@ -50,7 +50,7 @@ export default function EventsBrowsePage() {
           </Link>
         ))}
       </div>
-      {!loading && items.length === 0 && <p className="text-sm text-gray-400">등록된 공연이 없습니다.</p>}
+      {!loading && !error && items.length === 0 && <p className="text-sm text-gray-400">등록된 공연이 없습니다.</p>}
     </div>
   );
 }
