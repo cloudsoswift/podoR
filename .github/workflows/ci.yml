@@ -87,3 +87,12 @@ jobs:
             nextjs-${{ runner.os }}-${{ hashFiles('frontend/package-lock.json') }}-
       - name: Build
         run: npm run build
+
+  # 배포 스크립트(deploy/)의 판단 로직·래퍼·오케스트레이션 테스트. 실제 docker 는 쓰지 않는다(가짜 docker).
+  deploy-scripts:
+    runs-on: ubuntu-latest
+    timeout-minutes: 5
+    steps:
+      - uses: actions/checkout@v4
+      - name: Test
+        run: bash deploy/test/run-tests.sh
