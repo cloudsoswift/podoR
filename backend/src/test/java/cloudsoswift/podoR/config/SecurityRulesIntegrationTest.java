@@ -139,4 +139,16 @@ class SecurityRulesIntegrationTest {
                                 .SecurityMockMvcRequestPostProcessors.authentication(withRole(100L, "USER"))))
                 .andExpect(status().isForbidden());
     }
+    @Test
+    void actuator_health_는_인증_없이_접근할_수_있다() throws Exception {
+        // 테스트 환경의 DB·Redis 상태에 따라 200 또는 503 일 수 있어, 인증에 막히지 않는지만 본다.
+        int code = mvc.perform(get("/actuator/health")).andReturn().getResponse().getStatus();
+        org.assertj.core.api.Assertions.assertThat(code).isNotEqualTo(401);
+    }
+
+    @Test
+    void health_외의_actuator_경로는_인증이_필요하다() throws Exception {
+        mvc.perform(get("/actuator/info"))
+                .andExpect(status().isUnauthorized());
+    }
 }
