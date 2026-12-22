@@ -1,0 +1,30 @@
+#!/usr/bin/env bash
+# 테스트 전용 가짜 docker. 받은 인자를 $FAKE_DOCKER_LOG 에 한 줄씩 기록하고, 환경변수로 결과를 흉내 낸다.
+#   FAKE_PG_DUMP=ok|empty|fail        pg_dump 결과
+#   FAKE_PG_RESTORE_LIST=ok|fail      pg_restore --list 결과
+#   FAKE_HEALTH=up|down               nginx 컨테이너에서의 curl 헬스 체크 결과
+#   FAKE_RESTART_GROW=0|1             1 이면 inspect 할 때마다 RestartCount 가 1 씩 증가
+printf '%s\n' "$*" >> "$FAKE_DOCKER_LOG"
+args="$*"
+case "$args" in
+  *home-postgres*pg_dump*)
+    case "${FAKE_PG_DUMP:-ok}" in
+      ok) printf 'PGDMP-fake-dump' ;;
+      empty) ;;
+      *) exit 1 ;;
+    esac ;;
+  *home-postgres*pg_restore*)
+    cat > /dev/null
+    [ "${FAKE_PG_RESTORE_LIST:-ok}" == "ok" ] || exit 1
+    echo ";" ;;
+  *home-nginx*curl*)
+    if [ "${FAKE_HEALTH:-up}" == "up" ]; then echo '{"status":"UP"}'; else exit 22; fi ;;
+  inspect*)
+    counter="$FAKE_DOCKER_LOG.restarts"
+    n=$(cat "$counter" 2>/dev/null || echo 0)
+    echo "$n"
+    if [ "${FAKE_RESTART_GROW:-0}" == "1" ]; then echo $((n + 1)) > "$counter"; fi ;;
+  "compose config --services")
+    printf '%s\n' postgres redis spring mediamtx next nginx jenkins ;;
+esac
+exit 0
