@@ -32,11 +32,29 @@ git submodule update --init
 
 로컬 설정이 가리키는 PostgreSQL 과 Redis 가 떠 있어야 합니다. 스키마는 앱이 기동할 때 Flyway 가 만듭니다.
 
+- PostgreSQL: 로컬에 설치한 서버(기본 5432 포트)
+- Redis: Docker 컨테이너를 **16379** 포트로 띄웁니다(호스트 6379 와 겹치지 않게).
+
+```bash
+docker run -d --name podor-redis -p 16379:6379 redis:7-alpine   # 처음 한 번
+docker start podor-redis                                        # 이후
+```
+
 ### 백엔드
+
+`local` 프로필로 실행하고, Redis 포트를 16379 로 지정합니다.
 
 ```bash
 cd backend
-./gradlew bootRun        # Windows: .\gradlew.bat bootRun
+SPRING_DATA_REDIS_PORT=16379 ./gradlew bootRun --args="--spring.profiles.active=local"
+```
+
+Windows PowerShell:
+
+```powershell
+cd backend
+$env:SPRING_DATA_REDIS_PORT = "16379"
+.\gradlew.bat bootRun --args="--spring.profiles.active=local"
 ```
 
 ### 프론트엔드
@@ -48,6 +66,8 @@ npm run dev              # 실제 백엔드(기본 http://localhost:8080)에 연
 npm run dev:mock         # MSW 모의 API 로 백엔드 없이 실행
 npm run both             # 백엔드 bootRun 과 next dev 를 함께 실행
 ```
+
+`npm run both` 는 프로필·Redis 포트를 지정하지 않고 `bootRun` 을 실행합니다. 로컬 DB·Redis 에 붙이려면 백엔드를 위 명령으로 따로 띄우고 `npm run dev` 를 쓰세요.
 
 프론트엔드 환경변수:
 
