@@ -125,4 +125,26 @@ setup; mkdir -p "$PODOR_DEPLOY_STATE"
 sleep 0.5; deploy "$BASE"; wait "$holder"
 assert_eq 1 "$CODE" "15. 잠금 중 → 1"; assert_ok "15. 안내 문구" grep -q "다른 배포가 진행 중" <<<"$OUT"
 
+# 16. 파일 이동(rename)도 양쪽 경로를 본다: frontend → docs 이동이면 next 빌드
+setup; deployed; git -C "$T/dev" mv frontend/a.ts docs/a.ts; git -C "$T/dev" commit -qm mv; git -C "$T/dev" push -q origin main
+new=$(git -C "$T/dev" rev-parse HEAD); deploy "$new"
+assert_eq 0 "$CODE" "16. 이동 → 0"; assert_ok "16. 이동 원래 경로(frontend)로 next 빌드" has "compose up -d --build next"
+
+# 17. 다른 곳의 파일을 마이그레이션 폴더로 이동해도 "추가"로 보고 백업
+setup; deployed; mkdir -p "$T/dev/$MIG"; git -C "$T/dev" mv backend/a.java "$MIG/V9__new.sql"; git -C "$T/dev" commit -qm mv; git -C "$T/dev" push -q origin main
+new=$(git -C "$T/dev" rev-parse HEAD); deploy "$new"
+assert_ok "17. 마이그레이션 폴더로 이동 → 백업" has "pg_dump"
+
+# 18. nginx.conf 변경 → nginx 를 거친 요청으로 확인, 실패면 기록하지 않음
+setup; deployed; new=$(change nginx.conf); deploy "$new"
+assert_eq 0 "$CODE" "18. nginx 변경 → 0"; assert_ok "18. nginx 경유 확인" has "https://localhost/"
+setup; deployed; new=$(change nginx.conf); export FAKE_HEALTH=down; deploy "$new"
+assert_eq 1 "$CODE" "18. nginx 확인 실패 → 1"; assert_eq "$BASE" "$(last)" "18. 기록 그대로"
+
+# 19. docker-compose.yml 변경 → spring·next·nginx 모두 확인
+setup; deployed; new=$(change docker-compose.yml); deploy "$new"
+assert_eq 0 "$CODE" "19. compose 변경 → 0"
+for u in "http://spring:8080/api/actuator/health" "http://next:3000/" "https://localhost/"; do
+  assert_ok "19. $u 확인" has "$u"; done
+
 assert_summary

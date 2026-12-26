@@ -19,4 +19,5 @@ deploy_script=$1
 request=${SSH_ORIGINAL_COMMAND-}
 
 [[ "$request" =~ ^deploy\ ([0-9a-f]{40})$ ]] || reject
-exec "$deploy_script" "${BASH_REMATCH[1]}"
+# bash 로 직접 실행한다: git 이 실행 비트를 잃어도(Windows 에서 커밋 등) 배포가 멈추지 않게.
+exec /bin/bash "$deploy_script" "${BASH_REMATCH[1]}"

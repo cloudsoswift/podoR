@@ -201,7 +201,8 @@ main 에 병합되면 Jenkins 가 배포합니다.
 | `docs/`, `*.md`, `.github/`, `Jenkinsfile`, `deploy/`, `.gitignore`, `.gitattributes`, `.env.example` | 코드만 갱신 |
 | 그 외 모든 경로 | 전체 배포 |
 
-- 빌드한 spring·next 는 헬스 체크(spring `actuator/health` 3분, next `/` 1분)를 통과해야 성공입니다. 성공했을 때만 `~/.podor-deploy/last-success` 에 기록하므로, 실패한 배포의 변경은 다음 배포에 다시 포함됩니다.
+- 다시 만든 컨테이너는 확인을 통과해야 성공입니다: spring `actuator/health`(3분), next `/`(1분), nginx 를 재시작했거나 compose 설정이 바뀌었으면 nginx 를 거친 `https://localhost/`(1분). compose 설정이 바뀐 배포는 셋 다 확인합니다.
+- 파일 이동은 "원래 경로 삭제 + 새 경로 추가"로 봅니다(예: `frontend/` 의 파일을 옮겨도 next 빌드, 마이그레이션 폴더로 옮겨 오면 백업). 성공했을 때만 `~/.podor-deploy/last-success` 에 기록하므로, 실패한 배포의 변경은 다음 배포에 다시 포함됩니다.
 - 배포 단위는 "확인한 시점의 main 최신 커밋"입니다. CI 를 기다리는 사이 들어온 커밋들은 다음 배포 한 번에 합쳐집니다.
 - 서버는 배포한 커밋으로 checkout 된 상태(detached HEAD)가 됩니다. 서버에서 추적 파일을 고쳐 두면 배포가 멈춥니다.
 - jenkins 서비스 자체의 변경은 배포하지 않습니다. `docker compose up -d jenkins` 로 직접 반영합니다.
@@ -257,20 +258,21 @@ main 에 병합되면 Jenkins 가 배포합니다.
 
    배포 계정이 `cloudsoswift` 가 아니면 잡 설정의 환경변수 `DEPLOY_SSH_TARGET=<계정>@host.docker.internal` 을 지정합니다.
 
-5. 잡을 만듭니다: 새 Item → Pipeline, 이름 `podor-deploy`, Definition **Pipeline script from SCM**, Git 저장소 `https://github.com/cloudsoswift/podoR.git`(자격 증명 없음), 브랜치 `*/main`, Script Path `Jenkinsfile`, Additional Behaviours 에서 서브모듈은 받지 않음. 한 번 **지금 빌드**를 눌러 트리거(2분 폴링)를 등록합니다.
-
-6. 기록이 없는 첫 배포는 전체 배포(백업 포함)입니다. 지금 서버가 main 최신과 같다면, 전체 배포 대신 기록만 만들어 둘 수 있습니다.
+5. 잡을 만들기 **전에** 기록을 정합니다. 기록이 없으면 첫 배포가 전체 배포(백업 포함)가 됩니다. 지금 서버가 main 최신과 같다면 기록만 만들어 둡니다.
 
    ```bash
    cd /srv/apps/podor && git fetch && git rev-parse origin/main > ~/.podor-deploy/last-success
    ```
+
+6. 잡을 만듭니다: 새 Item → Pipeline, 이름 `podor-deploy`, Definition **Pipeline script from SCM**, Git 저장소 `https://github.com/cloudsoswift/podoR.git`(자격 증명 없음), 브랜치 `*/main`, Script Path `Jenkinsfile`, Additional Behaviours 에서 서브모듈은 받지 않음. 한 번 **지금 빌드**를 눌러 트리거(2분 폴링)를 등록합니다. 5에서 기록을 만들었다면 이 빌드는 "이미 배포된 커밋"으로 끝납니다.
 
 #### 설치 후 확인
 
 - 다른 명령이 거부되는지(`from=` 때문에 jenkins 컨테이너에서 확인):
 
   ```bash
-  docker cp ~/.podor-deploy/jenkins_key home-jenkins:/tmp/k
+  # docker cp 는 root 소유로 복사해 jenkins 사용자가 못 읽으므로, jenkins 사용자로 파일을 만든다
+  docker exec -i home-jenkins sh -c 'umask 077; cat > /tmp/k' < ~/.podor-deploy/jenkins_key
   docker exec home-jenkins ssh -i /tmp/k -o BatchMode=yes <계정>@host.docker.internal ls   # → "거부: 허용되지 않은 명령"
   docker exec home-jenkins ssh -i /tmp/k -o BatchMode=yes -t <계정>@host.docker.internal     # → 셸이 열리지 않음
   docker exec home-jenkins rm /tmp/k
@@ -284,6 +286,8 @@ main 에 병합되면 Jenkins 가 배포합니다.
 
 - 손으로 배포: `/srv/apps/podor/deploy/deploy.sh <SHA>`(자동 배포와 같은 잠금을 써서 겹치지 않음).
 - 배포가 "다른 배포가 진행 중" 으로 멈추면 진행 중인 `deploy.sh` 가 있는지 확인합니다. 잠금은 프로세스가 끝나면 자동으로 풀립니다.
+- 서버를 재부팅한 뒤 Jenkins 가 안 떠 있으면(docker 가 Tailscale 보다 먼저 떠 `JENKINS_BIND_ADDR` 주소에 바인딩하지 못한 경우) `docker compose up -d jenkins` 로 띄웁니다.
+- 배포가 "작업 트리에 수정된 파일이 있음" 으로 멈추면 `git status` 를 봅니다. 서브모듈 갱신이 중간에 실패했다면 `git submodule update --init` 후 다시 배포합니다.
 - 같은 커밋을 다시 배포하려면 `~/.podor-deploy/last-success` 를 그 이전 커밋으로 바꾸거나 지웁니다(지우면 전체 배포).
 
 ## 데이터베이스

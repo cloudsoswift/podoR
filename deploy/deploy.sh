@@ -53,6 +53,10 @@ spring_up() {
 next_up() {
   docker exec home-nginx curl -fsS -o /dev/null --max-time 5 http://next:3000/ 2>/dev/null
 }
+# nginx 를 거친 요청(설정이 깨져 nginx 가 못 뜨면 실패)
+nginx_up() {
+  docker exec home-nginx curl -fsSk -o /dev/null --max-time 5 https://localhost/ 2>/dev/null
+}
 
 main() {
   local sha=${1-} repo state last actions builds=() action svc backup=0
@@ -87,8 +91,9 @@ main() {
   git submodule update --init --quiet
 
   if [ -n "$last" ]; then
-    actions=$(git -c core.quotePath=false diff --name-only "$last" "$sha" | plan_actions)
-    if git -c core.quotePath=false diff --name-status "$last" "$sha" | needs_backup; then backup=1; fi
+    # --no-renames: 이동은 "삭제 + 추가" 로 봐야 원래 경로의 서비스와 새 마이그레이션을 놓치지 않는다.
+    actions=$(git -c core.quotePath=false diff --no-renames --name-only "$last" "$sha" | plan_actions)
+    if git -c core.quotePath=false diff --no-renames --name-status "$last" "$sha" | needs_backup; then backup=1; fi
   else
     say "첫 배포: 전체 배포"
     actions=$(printf '%s\n' $ALL_ACTIONS)
@@ -120,12 +125,13 @@ main() {
       docker compose restart nginx
     fi
 
-    for svc in "${builds[@]}"; do
-      case "$svc" in
-        spring) say "spring 헬스 체크"; wait_healthy home-spring "${PODOR_SPRING_TIMEOUT:-180}" spring_up ;;
-        next)   say "next 헬스 체크";   wait_healthy home-next "${PODOR_NEXT_TIMEOUT:-60}" next_up ;;
-      esac
-    done
+    # 다시 만든 컨테이너를 확인한다. compose 설정이 바뀌었으면 어느 컨테이너든 다시 만들어졌을 수 있어 모두 확인.
+    local check=" ${builds[*]-} "
+    [[ " $(echo $actions) " == *" up:compose "* ]] && check+=" spring next nginx "
+    [[ " $(echo $actions) " == *" restart:nginx "* ]] && check+=" nginx "
+    if [[ "$check" == *" spring "* ]]; then say "spring 헬스 체크"; wait_healthy home-spring "${PODOR_SPRING_TIMEOUT:-180}" spring_up; fi
+    if [[ "$check" == *" next "* ]];   then say "next 헬스 체크";   wait_healthy home-next "${PODOR_NEXT_TIMEOUT:-60}" next_up; fi
+    if [[ "$check" == *" nginx "* ]];  then say "nginx 확인";       wait_healthy home-nginx "${PODOR_NEXT_TIMEOUT:-60}" nginx_up; fi
   fi
 
   printf '%s\n' "$sha" > "$state/last-success.tmp"

@@ -52,4 +52,9 @@ env -u SSH_ORIGINAL_COMMAND bash "$ENTRY" "$target" >/dev/null 2>&1
 assert_eq 1 "$?" "SSH_ORIGINAL_COMMAND 미설정 → 1"
 assert_fail "미설정 → 대상 호출 안 됨" test -e "$CALLED"
 
+# 실행 비트가 없는 배포 스크립트도 실행한다(git 이 실행 비트를 잃어도 배포가 멈추지 않게)
+chmod -x "$target"
+assert_eq 0 "$(run "deploy $SHA" "$target")" "실행 비트 없는 대상 → 0"
+assert_eq "$SHA" "$(cat "$CALLED" 2>/dev/null)" "실행 비트 없는 대상 → 호출됨"
+
 assert_summary
