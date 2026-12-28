@@ -147,18 +147,23 @@ services:
     networks: [app-net]
 
   jenkins:
+    # 자동 배포(Jenkinsfile): main 폴링 → CI 확인 → 호스트에 SSH 로 "deploy <SHA>" 요청.
+    # 실제 배포는 호스트의 deploy/deploy.sh 가 하므로 docker 권한(소켓·root)을 주지 않는다.
+    # 이 서비스 자체의 변경은 deploy.sh 가 반영하지 않는다(배포 중 자기 재시작 방지). 수동으로 `docker compose up -d jenkins`.
     image: jenkins/jenkins:lts-jdk21
     container_name: home-jenkins
     restart: unless-stopped
-    user: root
     ports:
-      - "8081:8080"
-      - "50000:50000"
+      # 관리 화면은 Tailscale 주소로만 연다(.env 의 JENKINS_BIND_ADDR, 비우면 서버 자신만). 에이전트 포트(50000)는 쓰지 않는다.
+      - "${JENKINS_BIND_ADDR:-127.0.0.1}:8081:8080"
     volumes:
       - jenkins_home:/var/jenkins_home
-      # 호스트 도커로 이미지 빌드/배포(Docker-out-of-Docker). 편의용.
-      - /var/run/docker.sock:/var/run/docker.sock
-    networks: [app-net]
+    extra_hosts:
+      - "host.docker.internal:host-gateway"
+    # 서비스(app-net)와 분리한 전용 네트워크. 고정 IP 는 authorized_keys 의 from= 조건에 쓴다.
+    networks:
+      deploy-net:
+        ipv4_address: 172.31.250.10
 
 volumes:
   postgres_data:
@@ -167,3 +172,8 @@ volumes:
 
 networks:
   app-net:
+  # jenkins 전용. 서버의 다른 대역과 겹치면 서브넷·IP(jenkins, authorized_keys from=)를 함께 바꾼다.
+  deploy-net:
+    ipam:
+      config:
+        - subnet: 172.31.250.0/24
