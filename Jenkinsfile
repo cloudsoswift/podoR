@@ -10,13 +10,14 @@
 //              github-read-token  Secret text (이 저장소 읽기 전용 fine-grained 토큰)
 //   플러그인   Pipeline, Git, SSH Agent, Pipeline Utility Steps
 //   known_hosts 에 host.docker.internal 호스트 키 등록
+//
+// 시간 제한은 배포 단계에만 건다. CI 대기는 확인 횟수로 끝이 정해져 있어, 전체에 걸면 CI 가 늦은 만큼 배포 시간이 줄어든다.
 
 pipeline {
     agent any
 
     options {
         disableConcurrentBuilds()
-        timeout(time: 45, unit: 'MINUTES')
     }
 
     triggers {
@@ -86,6 +87,7 @@ pipeline {
 
         stage('배포') {
             when { expression { env.CI_PASSED == 'true' } }
+            options { timeout(time: 30, unit: 'MINUTES') }
             environment {
                 // 잡 설정의 환경변수 DEPLOY_SSH_TARGET 으로 덮을 수 있다.
                 SSH_TARGET = "${env.DEPLOY_SSH_TARGET ?: 'cloudsoswift@host.docker.internal'}"
