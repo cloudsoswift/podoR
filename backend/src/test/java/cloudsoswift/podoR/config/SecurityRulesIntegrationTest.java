@@ -141,9 +141,10 @@ class SecurityRulesIntegrationTest {
     }
     @Test
     void actuator_health_는_인증_없이_접근할_수_있다() throws Exception {
-        // 테스트 환경의 DB·Redis 상태에 따라 200 또는 503 일 수 있어, 인증에 막히지 않는지만 본다.
+        // 테스트 환경의 DB·Redis 상태에 따라 200 또는 503 일 수 있다.
+        // 401·403 이면 인증에 막힌 것이고, 404 면 health 엔드포인트가 노출되지 않은 것이다.
         int code = mvc.perform(get("/actuator/health")).andReturn().getResponse().getStatus();
-        org.assertj.core.api.Assertions.assertThat(code).isNotEqualTo(401);
+        org.assertj.core.api.Assertions.assertThat(code).isIn(200, 503);
     }
 
     @Test
