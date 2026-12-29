@@ -223,6 +223,9 @@ main 에 병합되면 Jenkins 가 배포합니다.
 
    `http://<Tailscale IP>:8081` 에서 초기 설정을 마치고, 플러그인 **Pipeline, Git, SSH Agent, Pipeline Utility Steps** 를 설치합니다.
 
+   - MagicDNS 전체 주소(`*.ts.net`)로는 열리지 않습니다. `ts.net` 은 브라우저의 HSTS preload 목록에 있어 `http://` 로 입력해도 HTTPS 로 바뀌고, 평문 HTTP 인 Jenkins 는 `ERR_SSL_PROTOCOL_ERROR` 가 납니다. Tailscale IP(`tailscale ip -4`)나 짧은 호스트 이름(`http://<호스트 이름>:8081/`)으로 접속합니다.
+   - 초기 설정 마법사의 추천 목록에는 **SSH Agent, Pipeline Utility Steps** 가 없을 수 있습니다. 마법사를 마친 뒤 관리 → Plugins → Available plugins 에서 검색해 설치합니다. 없으면 첫 빌드가 `No such DSL method 'sshagent'`·`'readJSON'` 으로 실패합니다.
+
 2. 배포 키와 진입 래퍼를 준비합니다(배포 사용자 = 지금 배포하는 계정, docker 그룹).
 
    ```bash
@@ -264,10 +267,11 @@ main 에 병합되면 Jenkins 가 배포합니다.
    cd /srv/apps/podor && git fetch && git rev-parse origin/main > ~/.podor-deploy/last-success
    ```
 
-6. 잡을 만듭니다: 새 Item → Pipeline, 이름 `podor-deploy`, Definition **Pipeline script from SCM**, Git 저장소 `https://github.com/cloudsoswift/podoR.git`(자격 증명 없음), 브랜치 `*/main`, Script Path `Jenkinsfile`, Additional Behaviours 에서 서브모듈은 받지 않음. 한 번 **지금 빌드**를 눌러 트리거(2분 폴링)를 등록합니다. 5에서 기록을 만들었다면 이 빌드는 "이미 배포된 커밋"으로 끝납니다.
+6. 잡을 만듭니다: 새 Item → Pipeline, 이름 `podor-deploy`, Definition **Pipeline script from SCM**, Git 저장소 `https://github.com/cloudsoswift/podoR.git`(자격 증명 없음), 브랜치 `*/main`, Script Path `Jenkinsfile`, Additional Behaviours 에서 서브모듈은 받지 않음. 한 번 **지금 빌드**를 눌러 트리거(2분 폴링)를 등록합니다. 5에서 기록을 만들었다면 이 빌드는 "이미 배포된 커밋"으로 끝납니다. 기록을 만든 뒤 main 이 바뀌었다면, 그 커밋의 CI 가 통과한 경우 이 빌드가 그 차이를 실제로 배포합니다. Jenkinsfile 이 main 에 들어가기 전에 누른 빌드는 "Unable to find Jenkinsfile" 로 실패하고 트리거도 등록되지 않으니, 병합 후에 다시 누릅니다.
 
 #### 설치 후 확인
 
+- 빌드 색만 보지 말고 콘솔에서 `CI 통과: …` 줄과, 그 뒤 `==> 배포 완료` 또는 `==> 이미 배포된 커밋` 줄이 있는지 확인합니다. 초록인데 이 줄들이 없다면 배포 단계가 건너뛰어진 것입니다.
 - 다른 명령이 거부되는지(`from=` 때문에 jenkins 컨테이너에서 확인):
 
   ```bash
@@ -289,6 +293,18 @@ main 에 병합되면 Jenkins 가 배포합니다.
 - 서버를 재부팅한 뒤 Jenkins 가 안 떠 있으면(docker 가 Tailscale 보다 먼저 떠 `JENKINS_BIND_ADDR` 주소에 바인딩하지 못한 경우) `docker compose up -d jenkins` 로 띄웁니다.
 - 배포가 "작업 트리에 수정된 파일이 있음" 으로 멈추면 `git status` 를 봅니다. 서브모듈 갱신이 중간에 실패했다면 `git submodule update --init` 후 다시 배포합니다.
 - 같은 커밋을 다시 배포하려면 `~/.podor-deploy/last-success` 를 그 이전 커밋으로 바꾸거나 지웁니다(지우면 전체 배포).
+- Jenkins 업데이트(관리 화면에 새 버전·보안 경고가 뜰 때): 이미지 태그 `lts-jdk21` 은 최신 LTS 를 가리키지만, 이미 받은 이미지는 다시 받지 않으므로 직접 받습니다. 관리 화면의 자동 업그레이드는 컨테이너 안의 war 만 바꿔 컨테이너를 다시 만들면 되돌아가므로 쓰지 않습니다.
+
+  ```bash
+  cd /srv/apps/podor   # 볼륨 이름이 이 폴더 이름(compose 프로젝트 이름)으로 시작함
+  # (선택) 설정·잡·자격 증명이 든 볼륨 백업. 쓰는 중인 파일이 어긋나지 않게 잠깐 멈춘 뒤 묶는다
+  docker compose stop jenkins
+  docker run --rm -v "$(basename "$PWD")_jenkins_home":/v -v "$HOME":/b alpine tar czf /b/jenkins_home-$(date +%F).tgz -C /v .
+  docker compose pull jenkins && docker compose up -d jenkins
+  ```
+
+  설정·플러그인·자격 증명은 `jenkins_home` 볼륨에 남습니다. 다시 만든 뒤 관리 → Plugins → Updates 에서 플러그인도 모두 업데이트하고 재시작합니다.
+- 관리 화면의 "Building on the built-in node" 경고는 해제해도 됩니다. 서버가 한 대라 에이전트를 두지 않고, 이 잡은 CI 조회와 SSH 배포 요청만 합니다(실제 권한은 호스트의 강제 명령이 제한).
 
 ## 데이터베이스
 
