@@ -24,14 +24,20 @@ say()  { printf '==> %s\n' "$*"; }
 fail() { printf '실패: %s\n' "$*" >&2; exit 1; }
 
 # 백업: pg_dump 가 실패했거나, 파일이 비었거나, pg_restore 가 읽지 못하면 중단한다(spring 을 건드리기 전).
+# 덤프에는 회원 정보가 들어 있으므로 폴더는 700, 파일은 600 으로 배포 계정만 읽게 한다.
+# 실패한 덤프는 지우고, pg_restore 확인만 실패한 파일은 조사용으로 남긴다.
 backup_db() {
-  local sha=$1 dir file
+  local sha=$1 dir file old_umask
   dir=${PODOR_BACKUP_DIR:-$HOME/podor-backups}
   mkdir -p "$dir"
+  chmod 700 "$dir"
   file="$dir/podor_$(date +%Y%m%d_%H%M%S)_${sha:0:7}.dump"
   say "DB 백업: $file"
+  old_umask=$(umask)
+  umask 077
   docker exec home-postgres sh -c 'pg_dump -U "$POSTGRES_USER" -d "$POSTGRES_DB" -Fc' > "$file" \
-    || fail "pg_dump 실패"
+    || { umask "$old_umask"; rm -f "$file"; fail "pg_dump 실패"; }
+  umask "$old_umask"
   [ -s "$file" ] || { rm -f "$file"; fail "백업 파일이 비어 있음"; }
   docker exec -i home-postgres pg_restore --list < "$file" > /dev/null \
     || fail "백업 파일을 pg_restore 가 읽지 못함: $file"

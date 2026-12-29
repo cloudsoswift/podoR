@@ -111,6 +111,7 @@ assert_ok "9. spring 헬스 체크" has "http://spring:8080/api/actuator/health"
 # 10. 빈 백업
 setup; deployed; new=$(change "$MIG/V7__x.sql"); export FAKE_PG_DUMP=empty; deploy "$new"
 assert_eq 1 "$CODE" "10. 빈 백업 → 1"; assert_fail "10. 빌드 안 함" has "--build"; assert_eq "$BASE" "$(last)" "10. 기록 그대로"
+assert_eq 0 "$(ls "$PODOR_BACKUP_DIR" | grep -c "_${new:0:7}\.dump$")" "10. 빈 백업 파일 남기지 않음"
 
 # 11. 백업 파일을 pg_restore 가 못 읽음
 setup; deployed; new=$(change "$MIG/V7__x.sql"); export FAKE_PG_RESTORE_LIST=fail; deploy "$new"
@@ -186,5 +187,17 @@ assert_fail "R5. deploy.sh 삭제 → 실패" test "$CODE" -eq 0; assert_eq "$BA
 # R6. 다음 커밋의 deploy.sh 에 문법 오류 → 실패, 기록 그대로
 setup; deployed; add_line 'if'; new=$(push_dev); deploy "$new"
 assert_fail "R6. 문법 오류 → 실패" test "$CODE" -eq 0; assert_eq "$BASE" "$(last)" "R6. 기록 그대로"
+
+# B1. 백업 폴더는 700, 백업 파일은 600(예전 배포가 755 로 만든 폴더도 고침)
+setup; mkdir -m 755 "$PODOR_BACKUP_DIR"; deploy "$BASE"
+assert_eq 0 "$CODE" "B1. 첫 배포 → 0"
+assert_eq 700 "$(stat -c %a "$PODOR_BACKUP_DIR")" "B1. 백업 폴더 700"
+assert_eq 600 "$(stat -c %a "$PODOR_BACKUP_DIR"/*.dump)" "B1. 백업 파일 600"
+
+# B2. pg_dump 실패 → 덤프 파일을 남기지 않고 중단
+setup; export FAKE_PG_DUMP=fail; deploy "$BASE"
+assert_eq 1 "$CODE" "B2. pg_dump 실패 → 1"
+assert_eq 0 "$(ls "$PODOR_BACKUP_DIR" | wc -l | tr -d ' ')" "B2. 백업 파일 남기지 않음"
+assert_fail "B2. 빌드 안 함" has "--build"
 
 assert_summary
