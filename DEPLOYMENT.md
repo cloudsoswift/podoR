@@ -197,13 +197,14 @@ main 에 병합되면 Jenkins 가 배포합니다.
 | `infra/mediamtx/` | mediamtx 빌드 |
 | `nginx.conf` | nginx 재시작 |
 | `docker-compose.yml` | jenkins 를 뺀 서비스에 `docker compose up -d` |
-| 마이그레이션 파일 **추가** | 빌드 전에 `pg_dump` 백업(빈 파일·읽기 실패면 중단) |
+| 마이그레이션 파일 **추가** | 빌드 전에 `pg_dump` 백업(`~/podor-backups`, 폴더 700·파일 600. 덤프 실패·빈 파일·읽기 실패면 중단) |
 | `docs/`, `*.md`, `.github/`, `Jenkinsfile`, `deploy/`, `.gitignore`, `.gitattributes`, `.env.example` | 코드만 갱신 |
 | 그 외 모든 경로 | 전체 배포 |
 
 - 다시 만든 컨테이너는 확인을 통과해야 성공입니다: spring `actuator/health`(3분), next `/`(1분), nginx 를 재시작했거나 compose 설정이 바뀌었으면 nginx 를 거친 `https://localhost/`(1분). compose 설정이 바뀐 배포는 셋 다 확인합니다.
 - 파일 이동은 "원래 경로 삭제 + 새 경로 추가"로 봅니다(예: `frontend/` 의 파일을 옮겨도 next 빌드, 마이그레이션 폴더로 옮겨 오면 백업). 성공했을 때만 `~/.podor-deploy/last-success` 에 기록하므로, 실패한 배포의 변경은 다음 배포에 다시 포함됩니다.
 - 배포 단위는 "확인한 시점의 main 최신 커밋"입니다. CI 를 기다리는 사이 들어온 커밋들은 다음 배포 한 번에 합쳐집니다.
+- `deploy.sh` 는 대상 커밋을 checkout 한 뒤 그 커밋의 `deploy.sh` 로 한 번 다시 실행합니다(콘솔의 `==> 체크아웃한 배포 스크립트로 다시 실행`). 그래서 `deploy/` 의 배포 스크립트나 위 판단 규칙을 바꾼 커밋도 그 배포부터 새 스크립트로 배포됩니다. 이 동작을 넣은 커밋 자신은 옛 스크립트가 배포하므로 그다음 배포부터 적용됩니다.
 - 서버는 배포한 커밋으로 checkout 된 상태(detached HEAD)가 됩니다. 서버에서 추적 파일을 고쳐 두면 배포가 멈춥니다.
 - jenkins 서비스 자체의 변경은 배포하지 않습니다. `docker compose up -d jenkins` 로 직접 반영합니다.
 
@@ -251,7 +252,7 @@ main 에 병합되면 Jenkins 가 배포합니다.
    | `podor-deploy-ssh` | SSH Username with private key | 사용자 이름 = 배포 계정, 키 = `~/.podor-deploy/jenkins_key` 내용 |
    | `github-read-token` | Secret text | 이 저장소만 읽을 수 있는 fine-grained 토큰(Actions: Read, Contents: Read) |
 
-   개인키는 아래 "설치 후 확인"의 첫 항목까지 마친 뒤 서버에서 지웁니다(`rm ~/.podor-deploy/jenkins_key`).
+   개인키는 자격 증명에 넣은 뒤 바로 서버에서 지웁니다(`rm ~/.podor-deploy/jenkins_key`). "설치 후 확인"의 다른 명령 거부 확인도 Jenkins 에 등록한 자격 증명으로 하므로 서버에 남겨 둘 필요가 없습니다.
 
 4. Jenkins 가 호스트 키를 알도록 등록합니다(첫 접속 자동 수락은 하지 않음).
 
@@ -272,15 +273,33 @@ main 에 병합되면 Jenkins 가 배포합니다.
 #### 설치 후 확인
 
 - 빌드 색만 보지 말고 콘솔에서 `CI 통과: …` 줄과, 그 뒤 `==> 배포 완료` 또는 `==> 이미 배포된 커밋` 줄이 있는지 확인합니다. 초록인데 이 줄들이 없다면 배포 단계가 건너뛰어진 것입니다.
-- 다른 명령이 거부되는지(`from=` 때문에 jenkins 컨테이너에서 확인):
+- 다른 명령이 거부되는지: `from=` 때문에 jenkins 컨테이너에서, 등록한 자격 증명으로 확인합니다. 새 Item → Pipeline, 이름 `podor-ssh-check`, Definition **Pipeline script**(SCM 아님)에 아래를 넣고 **지금 빌드**를 누릅니다.
 
-  ```bash
-  # docker cp 는 root 소유로 복사해 jenkins 사용자가 못 읽으므로, jenkins 사용자로 파일을 만든다
-  docker exec -i home-jenkins sh -c 'umask 077; cat > /tmp/k' < ~/.podor-deploy/jenkins_key
-  docker exec home-jenkins ssh -i /tmp/k -o BatchMode=yes <계정>@host.docker.internal ls   # → "거부: 허용되지 않은 명령"
-  docker exec home-jenkins ssh -i /tmp/k -o BatchMode=yes -t <계정>@host.docker.internal     # → 셸이 열리지 않음
-  docker exec home-jenkins rm /tmp/k
+  ```groovy
+  pipeline {
+      agent any
+      stages {
+          stage('다른 명령 거부') {
+              steps {
+                  sshagent(credentials: ['podor-deploy-ssh']) {
+                      sh '''
+                          set +e
+                          T=cloudsoswift@host.docker.internal   # 배포 계정이 다르면 바꿈
+                          ssh -o BatchMode=yes "$T" ls;                 echo "exit=$?"
+                          ssh -o BatchMode=yes -tt "$T";               echo "exit=$?"
+                          ssh -o BatchMode=yes "$T" "deploy abc; ls";  echo "exit=$?"
+                          ssh -o BatchMode=yes "$T" 'deploy $(id)';    echo "exit=$?"
+                      '''
+                  }
+              }
+          }
+      }
+  }
   ```
+
+  - 기대: `-tt` 를 뺀 셋은 `거부: 허용되지 않은 명령` 과 `exit=1`, `-tt` 는 `PTY allocation request failed` 와 `exit=255`.
+  - 파일 목록이나 `uid=` 같은 `ls`·`id` 출력이 보이면 강제 명령이 걸리지 않은 것입니다. `authorized_keys` 줄을 다시 확인합니다.
+  - 확인이 끝나면 이 잡을 지웁니다.
 - docs 만 바뀐 커밋 → 콘솔에 "컨테이너 변경 없음"
 - frontend 만 바뀐 커밋 → next 만 빌드·헬스 체크
 - CI 가 실패한 커밋 → `NOT_BUILT`, 배포 단계 건너뜀
@@ -292,6 +311,13 @@ main 에 병합되면 Jenkins 가 배포합니다.
 - 배포가 "다른 배포가 진행 중" 으로 멈추면 진행 중인 `deploy.sh` 가 있는지 확인합니다. 잠금은 프로세스가 끝나면 자동으로 풀립니다.
 - 서버를 재부팅한 뒤 Jenkins 가 안 떠 있으면(docker 가 Tailscale 보다 먼저 떠 `JENKINS_BIND_ADDR` 주소에 바인딩하지 못한 경우) `docker compose up -d jenkins` 로 띄웁니다.
 - 배포가 "작업 트리에 수정된 파일이 있음" 으로 멈추면 `git status` 를 봅니다. 서브모듈 갱신이 중간에 실패했다면 `git submodule update --init` 후 다시 배포합니다.
+- 배포 스크립트가 깨진 커밋(`deploy.sh` 삭제·문법 오류)을 배포하다 실패하면, 서버 작업 트리가 그 커밋에 남아 있어 이후 배포도 깨진 스크립트로 시작해 실패합니다. 마지막 성공 커밋으로 돌려 둔 뒤 고친 커밋을 다시 배포합니다.
+
+  ```bash
+  git -C /srv/apps/podor checkout --detach "$(cat ~/.podor-deploy/last-success)"
+  git -C /srv/apps/podor submodule update --init
+  ```
+- CI 가 실패해 `NOT_BUILT` 로 끝난 커밋을 GitHub 에서 CI 만 다시 돌려 통과시켰다면, 새 커밋이 없어 폴링이 다시 빌드하지 않습니다. `podor-deploy` 잡에서 **지금 빌드**를 누릅니다.
 - 같은 커밋을 다시 배포하려면 `~/.podor-deploy/last-success` 를 그 이전 커밋으로 바꾸거나 지웁니다(지우면 전체 배포).
 - Jenkins 업데이트(관리 화면에 새 버전·보안 경고가 뜰 때): 이미지 태그 `lts-jdk21` 은 최신 LTS 를 가리키지만, 이미 받은 이미지는 다시 받지 않으므로 직접 받습니다. 관리 화면의 자동 업그레이드는 컨테이너 안의 war 만 바꿔 컨테이너를 다시 만들면 되돌아가므로 쓰지 않습니다.
 

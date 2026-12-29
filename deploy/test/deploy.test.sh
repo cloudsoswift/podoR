@@ -38,6 +38,14 @@ change() {
   git -C "$T/dev" rev-parse HEAD
 }
 
+# push_dev — dev 에서 직접 바꾼 내용을 커밋·push 하고 새 SHA 를 출력
+push_dev() {
+  git -C "$T/dev" add -A && git -C "$T/dev" commit -qm change && git -C "$T/dev" push -q origin main
+  git -C "$T/dev" rev-parse HEAD
+}
+# add_line <줄> — dev 의 deploy.sh 에서 첫 `set -euo pipefail` 바로 뒤에 줄을 넣는다
+add_line() { sed -i "0,/^set -euo pipefail\$/s//&\n$1/" "$T/dev/deploy/deploy.sh"; }
+
 # deploy <sha> — 서버 clone 의 deploy.sh 실행, 종료 코드를 CODE 에, 출력을 OUT 에
 deploy() {
   OUT=$(bash "$T/server/deploy/deploy.sh" "$1" 2>&1); CODE=$?
@@ -70,6 +78,7 @@ assert_eq 1 "$CODE" "4. 과거 커밋 → 1"; assert_eq "$new" "$(last)" "4. 기
 # 5. 같은 SHA
 setup; deployed; deploy "$BASE"
 assert_eq 0 "$CODE" "5. 같은 SHA → 0"; assert_eq "" "$(log)" "5. docker 호출 없음"
+assert_fail "5. 다시 실행 안 함" grep -q "다시 실행" <<<"$OUT"
 
 # 6. 첫 배포 → 전체
 setup; deploy "$BASE"
@@ -102,6 +111,7 @@ assert_ok "9. spring 헬스 체크" has "http://spring:8080/api/actuator/health"
 # 10. 빈 백업
 setup; deployed; new=$(change "$MIG/V7__x.sql"); export FAKE_PG_DUMP=empty; deploy "$new"
 assert_eq 1 "$CODE" "10. 빈 백업 → 1"; assert_fail "10. 빌드 안 함" has "--build"; assert_eq "$BASE" "$(last)" "10. 기록 그대로"
+assert_eq 0 "$(ls "$PODOR_BACKUP_DIR" | grep -c "_${new:0:7}\.dump$")" "10. 빈 백업 파일 남기지 않음"
 
 # 11. 백업 파일을 pg_restore 가 못 읽음
 setup; deployed; new=$(change "$MIG/V7__x.sql"); export FAKE_PG_RESTORE_LIST=fail; deploy "$new"
@@ -146,5 +156,48 @@ setup; deployed; new=$(change docker-compose.yml); deploy "$new"
 assert_eq 0 "$CODE" "19. compose 변경 → 0"
 for u in "http://spring:8080/api/actuator/health" "http://next:3000/" "https://localhost/"; do
   assert_ok "19. $u 확인" has "$u"; done
+
+# R1. 다음 커밋이 deploy.sh 를 바꾸면 그 배포부터 새 deploy.sh 로 다시 실행(한 번만)
+setup; deployed; add_line 'echo NEW-SCRIPT-RAN'; new=$(push_dev); deploy "$new"
+assert_eq 0 "$CODE" "R1. 새 스크립트 → 0"
+assert_eq 1 "$(grep -c NEW-SCRIPT-RAN <<<"$OUT")" "R1. 새 스크립트가 한 번 실행"
+assert_eq 1 "$(grep -c "체크아웃한 배포 스크립트로 다시 실행" <<<"$OUT")" "R1. 다시 실행은 한 번"
+
+# R2. 다음 커밋이 lib.sh 의 판단 규칙을 바꾸면 그 배포부터 새 규칙
+setup; deployed; sed -i 's#docs/\*|#docs/*|extra/*|#' "$T/dev/deploy/lib.sh"; mkdir -p "$T/dev/extra"; echo x > "$T/dev/extra/x.txt"
+new=$(push_dev); deploy "$new"
+assert_eq 0 "$CODE" "R2. 새 규칙 → 0"; assert_ok "R2. 컨테이너 변경 없음" grep -q "컨테이너 변경 없음" <<<"$OUT"
+assert_fail "R2. 전체 빌드 안 함" has "--build"
+
+# R3. 다시 실행된 스크립트도 잠금을 쥐고 있음(다시 여는 틈이 없음)
+setup; deployed
+add_line 'if [ "${PODOR_DEPLOY_REEXEC-}" = 1 ]; then if flock -n "$PODOR_DEPLOY_STATE\/deploy.lock" true; then echo LOCK-FREE; else echo LOCK-HELD; fi; fi'
+new=$(push_dev); deploy "$new"
+assert_ok "R3. 잠금 유지" grep -q LOCK-HELD <<<"$OUT"; assert_fail "R3. 잠금 풀린 적 없음" grep -q LOCK-FREE <<<"$OUT"
+
+# R4. 다시 실행 표시만 붙여 직접 실행 → 물려받은 잠금이 없어 거부
+setup; OUT=$(PODOR_DEPLOY_REEXEC=1 bash "$T/server/deploy/deploy.sh" "$BASE" 2>&1); CODE=$?
+assert_eq 1 "$CODE" "R4. 잠금 없이 다시 실행 → 1"; assert_ok "R4. 안내 문구" grep -q "잠금 없이 다시 실행됨" <<<"$OUT"
+assert_eq "" "$(log)" "R4. docker 호출 없음"
+
+# R5. 다음 커밋이 deploy.sh 를 지우면 실패, 기록 그대로
+setup; deployed; git -C "$T/dev" rm -q deploy/deploy.sh; new=$(push_dev); deploy "$new"
+assert_fail "R5. deploy.sh 삭제 → 실패" test "$CODE" -eq 0; assert_eq "$BASE" "$(last)" "R5. 기록 그대로"
+
+# R6. 다음 커밋의 deploy.sh 에 문법 오류 → 실패, 기록 그대로
+setup; deployed; add_line 'if'; new=$(push_dev); deploy "$new"
+assert_fail "R6. 문법 오류 → 실패" test "$CODE" -eq 0; assert_eq "$BASE" "$(last)" "R6. 기록 그대로"
+
+# B1. 백업 폴더는 700, 백업 파일은 600(예전 배포가 755 로 만든 폴더도 고침)
+setup; mkdir -m 755 "$PODOR_BACKUP_DIR"; deploy "$BASE"
+assert_eq 0 "$CODE" "B1. 첫 배포 → 0"
+assert_eq 700 "$(stat -c %a "$PODOR_BACKUP_DIR")" "B1. 백업 폴더 700"
+assert_eq 600 "$(stat -c %a "$PODOR_BACKUP_DIR"/*.dump)" "B1. 백업 파일 600"
+
+# B2. pg_dump 실패 → 덤프 파일을 남기지 않고 중단
+setup; export FAKE_PG_DUMP=fail; deploy "$BASE"
+assert_eq 1 "$CODE" "B2. pg_dump 실패 → 1"
+assert_eq 0 "$(ls "$PODOR_BACKUP_DIR" | wc -l | tr -d ' ')" "B2. 백업 파일 남기지 않음"
+assert_fail "B2. 빌드 안 함" has "--build"
 
 assert_summary

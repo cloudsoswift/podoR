@@ -10,20 +10,34 @@
 #   PODOR_DEPLOY_STATE=~/.podor-deploy   last-success(마지막 성공 SHA), deploy.lock
 #   PODOR_BACKUP_DIR=~/podor-backups     마이그레이션 전 pg_dump 파일
 #   PODOR_HEALTH_INTERVAL=5, PODOR_SPRING_TIMEOUT=180, PODOR_NEXT_TIMEOUT=60   헬스 체크(초)
+#
+# 다시 실행: 대상 커밋을 체크아웃한 뒤 그 커밋의 deploy.sh 로 처음부터 다시 실행한다. 그래서 배포 스크립트나
+# 판단 규칙(lib.sh)을 바꾼 커밋도 그 배포부터 새 스크립트로 배포된다. 단, 이 기능을 넣은 커밋 자신은 옛 스크립트가
+# 배포하므로 그다음 배포부터 적용된다.
+# 옛 스크립트가 새 스크립트를 부르므로 아래 세 가지는 버전이 바뀌어도 유지해야 한다.
+#   1. 다시 실행 표시: 환경변수 PODOR_DEPLOY_REEXEC=1
+#   2. 인자: 40자리 SHA 하나
+#   3. 잠금: 9번 파일 디스크립터로 물려준다(다시 실행된 쪽은 잠금 파일을 다시 열지 않음)
 set -euo pipefail
 
 say()  { printf '==> %s\n' "$*"; }
 fail() { printf '실패: %s\n' "$*" >&2; exit 1; }
 
 # 백업: pg_dump 가 실패했거나, 파일이 비었거나, pg_restore 가 읽지 못하면 중단한다(spring 을 건드리기 전).
+# 덤프에는 회원 정보가 들어 있으므로 폴더는 700, 파일은 600 으로 배포 계정만 읽게 한다.
+# 실패한 덤프는 지우고, pg_restore 확인만 실패한 파일은 조사용으로 남긴다.
 backup_db() {
-  local sha=$1 dir file
+  local sha=$1 dir file old_umask
   dir=${PODOR_BACKUP_DIR:-$HOME/podor-backups}
   mkdir -p "$dir"
+  chmod 700 "$dir"
   file="$dir/podor_$(date +%Y%m%d_%H%M%S)_${sha:0:7}.dump"
   say "DB 백업: $file"
+  old_umask=$(umask)
+  umask 077
   docker exec home-postgres sh -c 'pg_dump -U "$POSTGRES_USER" -d "$POSTGRES_DB" -Fc' > "$file" \
-    || fail "pg_dump 실패"
+    || { umask "$old_umask"; rm -f "$file"; fail "pg_dump 실패"; }
+  umask "$old_umask"
   [ -s "$file" ] || { rm -f "$file"; fail "백업 파일이 비어 있음"; }
   docker exec -i home-postgres pg_restore --list < "$file" > /dev/null \
     || fail "백업 파일을 pg_restore 가 읽지 못함: $file"
@@ -68,7 +82,12 @@ main() {
 
   state=${PODOR_DEPLOY_STATE:-$HOME/.podor-deploy}
   mkdir -p "$state"
-  exec 9>"$state/deploy.lock"
+  if [ "${PODOR_DEPLOY_REEXEC-}" = 1 ]; then
+    # 물려받은 잠금을 그대로 쓴다. 다시 열면 그 사이 잠금이 풀리는 틈이 생긴다.
+    { : >&9; } 2>/dev/null || fail "잠금 없이 다시 실행됨"
+  else
+    exec 9>"$state/deploy.lock"
+  fi
   flock -n 9 || fail "다른 배포가 진행 중"
 
   last=$(cat "$state/last-success" 2>/dev/null || true)
@@ -89,6 +108,10 @@ main() {
   say "checkout $sha"
   git checkout --quiet --detach "$sha"
   git submodule update --init --quiet
+  if [ "${PODOR_DEPLOY_REEXEC-}" != 1 ]; then
+    say "체크아웃한 배포 스크립트로 다시 실행"
+    PODOR_DEPLOY_REEXEC=1 exec /bin/bash "$repo/deploy/deploy.sh" "$sha"
+  fi
 
   if [ -n "$last" ]; then
     # --no-renames: 이동은 "삭제 + 추가" 로 봐야 원래 경로의 서비스와 새 마이그레이션을 놓치지 않는다.
