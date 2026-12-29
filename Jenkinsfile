@@ -49,7 +49,10 @@ pipeline {
                     def maxChecks = 60   // 30초 간격 → 최대 30분
                     def url = "https://api.github.com/repos/${env.GITHUB_REPO}/actions/workflows/${env.CI_WORKFLOW}/runs" +
                               "?head_sha=${env.TARGET_SHA}&event=push&per_page=1"
-                    for (int i = 1; ; i++) {
+                    // 반복 조건을 비워 둔 for (;;) 는 실제 Jenkins(CPS 변환)에서 한 번도 돌지 않고 지나갔다.
+                    // 그래서 횟수와 종료 여부를 조건에 직접 쓰고, 결론 없이 끝나면 아래에서 빌드를 실패시킨다.
+                    def decided = false
+                    for (int i = 1; i <= maxChecks && !decided; i++) {
                         def body
                         withCredentials([string(credentialsId: 'github-read-token', variable: 'GH_TOKEN')]) {
                             body = sh(returnStdout: true, script: """
@@ -68,13 +71,14 @@ pipeline {
                                 echo "CI 가 통과하지 않아 배포하지 않음(${runs[0].conclusion}): ${runs[0].html_url}"
                                 currentBuild.result = 'NOT_BUILT'
                             }
-                            break
+                            decided = true
+                        } else if (i < maxChecks) {
+                            echo(runs ? "CI 진행 중(${runs[0].status}), 30초 후 다시 확인" : 'CI 실행이 아직 없음, 30초 후 다시 확인')
+                            sleep(time: 30, unit: 'SECONDS')
                         }
-                        if (i >= maxChecks) {
-                            error('CI 결과를 30분 안에 받지 못함')
-                        }
-                        echo(runs ? "CI 진행 중(${runs[0].status}), 30초 후 다시 확인" : 'CI 실행이 아직 없음, 30초 후 다시 확인')
-                        sleep(time: 30, unit: 'SECONDS')
+                    }
+                    if (!decided) {
+                        error("CI 결과를 받지 못함(${maxChecks}회 확인, 약 30분)")
                     }
                 }
             }
