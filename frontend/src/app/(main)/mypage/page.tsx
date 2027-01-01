@@ -2,7 +2,7 @@
 
 import { useEffect, useState } from "react";
 import Link from "next/link";
-import { DateBasis, TicketSummary, listMyTickets } from "@/lib/api/mytickets";
+import { DateBasis, TicketSummary, listMyTickets, ticketStatusLabel } from "@/lib/api/mytickets";
 import { EventItem, getEvent } from "@/lib/api/events";
 import { getRecentEventIds } from "@/lib/recentEvents";
 import { formatDateTime } from "@/lib/format";
@@ -104,7 +104,7 @@ export default function MyPage() {
             >
               <div className="flex items-center justify-between">
                 <span className="font-semibold text-gray-900">{t.eventTitle}</span>
-                <span className="text-xs text-gray-500">{t.status}</span>
+                <span className="text-xs text-gray-500">{ticketStatusLabel(t.status)}</span>
               </div>
               <div className="mt-1 text-sm text-gray-500">{t.venueName}</div>
               <div className="mt-1 text-xs text-gray-400">
