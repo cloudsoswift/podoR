@@ -30,9 +30,9 @@ const seatLabel = (s: TicketSeat) => `${s.section} ${s.rowNumber}열 ${s.seatNum
 export default function MyTicketDetailPage({
   params,
 }: {
-  params: Promise<{ ticketId: string }>;
+  params: Promise<{ orderNumber: string }>;
 }) {
-  const { ticketId } = use(params);
+  const { orderNumber } = use(params);
   const router = useRouter();
   const [ticket, setTicket] = useState<TicketDetail | null>(null);
   const [error, setError] = useState<string | null>(null);
@@ -43,11 +43,11 @@ export default function MyTicketDetailPage({
 
   const load = useCallback(
     () =>
-      getMyTicket(ticketId).then((t) => {
+      getMyTicket(orderNumber).then((t) => {
         setTicket(t);
         setSelected(new Set());
       }),
-    [ticketId],
+    [orderNumber],
   );
 
   async function handleCancel() {
@@ -92,7 +92,7 @@ export default function MyTicketDetailPage({
 
   useEffect(() => {
     let active = true;
-    getMyTicket(ticketId)
+    getMyTicket(orderNumber)
       .then((t) => {
         if (active) setTicket(t);
       })
@@ -102,7 +102,7 @@ export default function MyTicketDetailPage({
     return () => {
       active = false;
     };
-  }, [ticketId]);
+  }, [orderNumber]);
 
   if (error) return <p className="text-sm text-red-600">{error}</p>;
   if (!ticket) return <p className="text-sm text-gray-500">불러오는 중…</p>;

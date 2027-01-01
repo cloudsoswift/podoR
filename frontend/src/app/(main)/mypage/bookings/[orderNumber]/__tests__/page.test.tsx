@@ -59,7 +59,7 @@ function stub(details: TicketDetail[]) {
 }
 
 async function renderPage() {
-  const params = Promise.resolve({ ticketId: "O1" });
+  const params = Promise.resolve({ orderNumber: "O1" });
   await act(async () => {
     render(
       <Suspense fallback={null}>

@@ -49,7 +49,7 @@ export async function listMyTickets(params: {
   return data;
 }
 
-export async function getMyTicket(ticketId: string): Promise<TicketDetail> {
-  const { data } = await apiClient.get<TicketDetail>(`/users/mytickets/${ticketId}`);
+export async function getMyTicket(orderNumber: string): Promise<TicketDetail> {
+  const { data } = await apiClient.get<TicketDetail>(`/users/mytickets/${orderNumber}`);
   return data;
 }

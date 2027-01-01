@@ -99,7 +99,7 @@ export default function MyPage() {
           {tickets.map((t) => (
             <Link
               key={t.orderNumber}
-              href={`/mytickets/${t.orderNumber}`}
+              href={`/mypage/bookings/${t.orderNumber}`}
               className="block rounded-xl border border-gray-200 bg-white p-4 hover:border-indigo-300"
             >
               <div className="flex items-center justify-between">
