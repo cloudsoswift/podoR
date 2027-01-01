@@ -2,37 +2,25 @@
 
 import { use, useCallback, useEffect, useState } from "react";
 import Link from "next/link";
-import axios from "axios";
 import { useRouter } from "next/navigation";
-import { TicketDetail, TicketSeat, getMyTicket } from "@/lib/api/mytickets";
-import { cancelOrder, cancelOrderItems } from "@/lib/api/ticketing";
+import { TicketDetail, TicketSeat, getMyTicket, ticketStatusLabel } from "@/lib/api/mytickets";
+import { cancelOrder, cancelOrderItems, errorDetail } from "@/lib/api/ticketing";
 import { formatDateTime } from "@/lib/format";
 import ConfirmDialog from "@/components/admin/ConfirmDialog";
-
-const STATUS_LABEL: Record<string, string> = {
-  PAID: "결제 완료",
-  PARTIALLY_CANCELLED: "부분 취소",
-  CANCELLED: "취소 완료",
-};
 
 const CANCEL_REASON_LABEL: Record<string, string> = {
   USER: "관객 취소",
   VENUE_CHANGE: "공연장 사정으로 취소",
 };
 
-/** 서버가 ProblemDetail 로 준 취소 거절 사유. 없으면 fallback. */
-function cancelErrorMessage(e: unknown, fallback: string) {
-  return (axios.isAxiosError(e) && e.response?.data?.detail) || fallback;
-}
-
 const seatLabel = (s: TicketSeat) => `${s.section} ${s.rowNumber}열 ${s.seatNumber ?? ""}번`;
 
 export default function MyTicketDetailPage({
   params,
 }: {
-  params: Promise<{ ticketId: string }>;
+  params: Promise<{ orderNumber: string }>;
 }) {
-  const { ticketId } = use(params);
+  const { orderNumber } = use(params);
   const router = useRouter();
   const [ticket, setTicket] = useState<TicketDetail | null>(null);
   const [error, setError] = useState<string | null>(null);
@@ -43,11 +31,11 @@ export default function MyTicketDetailPage({
 
   const load = useCallback(
     () =>
-      getMyTicket(ticketId).then((t) => {
+      getMyTicket(orderNumber).then((t) => {
         setTicket(t);
         setSelected(new Set());
       }),
-    [ticketId],
+    [orderNumber],
   );
 
   async function handleCancel() {
@@ -56,7 +44,7 @@ export default function MyTicketDetailPage({
       await cancelOrder(ticket.eventId, ticket.orderNumber);
       router.replace("/mypage");
     } catch (e) {
-      alert(cancelErrorMessage(e, "예매 취소에 실패했습니다."));
+      alert(errorDetail(e, "예매 취소에 실패했습니다."));
     }
   }
 
@@ -66,7 +54,7 @@ export default function MyTicketDetailPage({
     try {
       await cancelOrderItems(ticket.eventId, ticket.orderNumber, [...selected]);
     } catch (e) {
-      alert(cancelErrorMessage(e, "좌석 취소에 실패했습니다."));
+      alert(errorDetail(e, "좌석 취소에 실패했습니다."));
       setCancelling(false);
       return;
     }
@@ -92,7 +80,7 @@ export default function MyTicketDetailPage({
 
   useEffect(() => {
     let active = true;
-    getMyTicket(ticketId)
+    getMyTicket(orderNumber)
       .then((t) => {
         if (active) setTicket(t);
       })
@@ -102,7 +90,7 @@ export default function MyTicketDetailPage({
     return () => {
       active = false;
     };
-  }, [ticketId]);
+  }, [orderNumber]);
 
   if (error) return <p className="text-sm text-red-600">{error}</p>;
   if (!ticket) return <p className="text-sm text-gray-500">불러오는 중…</p>;
@@ -136,7 +124,7 @@ export default function MyTicketDetailPage({
       <dl className="rounded-xl border border-gray-200 bg-white p-4 text-sm">
         <div className="flex justify-between py-1"><dt className="text-gray-500">예매번호</dt><dd className="text-gray-900">{ticket.orderNumber}</dd></div>
         <div className="flex justify-between py-1"><dt className="text-gray-500">예매일</dt><dd className="text-gray-900">{formatDateTime(ticket.orderedAt)}</dd></div>
-        <div className="flex justify-between py-1"><dt className="text-gray-500">예매상태</dt><dd className="text-gray-900">{STATUS_LABEL[ticket.status] ?? ticket.status}</dd></div>
+        <div className="flex justify-between py-1"><dt className="text-gray-500">예매상태</dt><dd className="text-gray-900">{ticketStatusLabel(ticket.status)}</dd></div>
         {ticket.cancelledAt && (
           <div className="flex justify-between py-1"><dt className="text-gray-500">취소일</dt><dd className="text-gray-900">{formatDateTime(ticket.cancelledAt)}</dd></div>
         )}

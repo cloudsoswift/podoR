@@ -2,6 +2,15 @@ import apiClient from "@/lib/axios";
 
 export type DateBasis = "BOOKED" | "WATCHED";
 
+/** 예매(주문) 상태 표시 문구. 모르는 값은 그대로 보여 준다. */
+const TICKET_STATUS_LABEL: Record<string, string> = {
+  PAID: "결제 완료",
+  PARTIALLY_CANCELLED: "부분 취소",
+  CANCELLED: "취소 완료",
+};
+
+export const ticketStatusLabel = (status: string) => TICKET_STATUS_LABEL[status] ?? status;
+
 export interface TicketSummary {
   eventId: string;
   orderNumber: string;
@@ -49,7 +58,7 @@ export async function listMyTickets(params: {
   return data;
 }
 
-export async function getMyTicket(ticketId: string): Promise<TicketDetail> {
-  const { data } = await apiClient.get<TicketDetail>(`/users/mytickets/${ticketId}`);
+export async function getMyTicket(orderNumber: string): Promise<TicketDetail> {
+  const { data } = await apiClient.get<TicketDetail>(`/users/mytickets/${orderNumber}`);
   return data;
 }
